@@ -8,9 +8,9 @@ import 'package:uuid/uuid.dart';
 
 import 'local_db.dart';
 
-// ---------------------------------------------------------------------------
+// --------------------------------------------------------------------------
 // Species (loaded from the Supabase `species` table after sign-in)
-// ---------------------------------------------------------------------------
+// --------------------------------------------------------------------------
 
 class Species {
   const Species(this.id, this.name, this.latin, this.habitat);

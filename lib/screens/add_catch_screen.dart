@@ -196,7 +196,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
     late final CatchItem saved;
     try {
       if (e != null) {
-        e.species = _species!;
+        e.species = _species!; //
         e.caughtAt = _when;
         e.place = _place.text.trim();
         e.latitude = _latitude;

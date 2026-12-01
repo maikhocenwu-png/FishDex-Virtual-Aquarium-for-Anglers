@@ -68,7 +68,7 @@ Work on a branch and open a pull request instead of committing to `main`.
 **[ Week 4 ]**  
 - Continue M4: Local first sync queue, supabase, private photo uploads, handling.
 
-**[ Week 5 ]**   
+**[ Week 5 ]**   <<<<<<<<<<<<
 - Complete M4.  
 - Complete M5: Catch history map.  
 - Begin M6.

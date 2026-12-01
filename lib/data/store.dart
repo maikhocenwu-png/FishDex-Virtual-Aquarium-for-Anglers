@@ -275,6 +275,15 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Removes a rejected new catch from SQLite as well as memory.
+  /// `_saveCache` is intentionally an upsert, so it cannot remove this row.
+  Future<void> _deleteCachedCatch(String catchId, String userId) async {
+    await (_local.delete(_local.localCatches)..where(
+          (t) => t.id.equals(catchId) & t.userId.equals(userId),
+        ))
+        .go();
+  }
+
   String? _cacheUid; // whose saved copy is loaded in memory
 
   // When the phone gets internet back, sync by itself.
@@ -465,12 +474,17 @@ class AppStore extends ChangeNotifier {
       // Remove it only while the same account is still active.
       if (_db.auth.currentUser?.id == uid) {
         catches.removeWhere((item) => item.id == c.id);
-        try {
-          await _saveCache(userId: uid);
-        } catch (cacheError) {
-          debugPrint('could not remove rejected catch from cache: $cacheError');
-        }
         notifyListeners();
+      }
+      try {
+        await _deleteCachedCatch(c.id, uid);
+      } catch (cacheError) {
+        debugPrint('could not delete rejected catch from cache: $cacheError');
+        if (_db.auth.currentUser?.id == uid) {
+          error =
+              'The server rejected this catch, but its saved offline copy could not be removed.';
+          notifyListeners();
+        }
       }
       rethrow;
     } catch (e) {

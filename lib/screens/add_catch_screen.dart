@@ -208,7 +208,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
           e.localPhoto = _localPhoto;
           e.photoSynced = false; // needs uploading
         }
-        await store.updateCatch(e);
+        await store.updateCatch(e);//
         saved = e;
       } else {
         saved = CatchItem(

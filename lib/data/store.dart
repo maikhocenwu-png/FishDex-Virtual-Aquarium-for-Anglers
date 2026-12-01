@@ -53,9 +53,9 @@ String fmtDateTime(DateTime d) => '${fmtDate(d)}, ${fmtTime(d)}';
 /// A new unique id, made on the phone before saving (see the plan, B.2).
 String newCatchId() => const Uuid().v4();
 
-// ---------------------------------------------------------------------------
+// --------------------------------------------------------------------------
 // A catch (one real fish the angler caught)
-// ---------------------------------------------------------------------------
+// --------------------------------------------------------------------------
 
 class CatchItem {
   CatchItem({

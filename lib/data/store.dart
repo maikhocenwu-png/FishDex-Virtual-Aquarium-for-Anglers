@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -8,9 +9,9 @@ import 'package:uuid/uuid.dart';
 
 import 'local_db.dart';
 
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Species (loaded from the Supabase `species` table after sign-in)
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 class Species {
   const Species(this.id, this.name, this.latin, this.habitat);
@@ -20,9 +21,9 @@ class Species {
   final String habitat; // freshwater, saltwater, brackish, unknown
 }
 
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Date helpers (no extra packages)
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 const _months = [
   'Jan',
@@ -53,9 +54,9 @@ String fmtDateTime(DateTime d) => '${fmtDate(d)}, ${fmtTime(d)}';
 /// A new unique id, made on the phone before saving (see the plan, B.2).
 String newCatchId() => const Uuid().v4();
 
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // A catch (one real fish the angler caught)
-// --------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 class CatchItem {
   CatchItem({
@@ -143,6 +144,7 @@ class AppStore extends ChangeNotifier {
 
   // Signed links for private photos, kept for a while so we do not ask twice.
   final Map<String, (String, DateTime)> _urlCache = {};
+  final Map<String, Future<void>> _syncInFlight = {};
 
   // --- local copy on the phone ---------------------------------------------
 
@@ -157,129 +159,178 @@ class AppStore extends ChangeNotifier {
     });
   }
 
-  /// Writes the species and this account's catches into the phone database.
-  Future<void> _saveCache() async {
-    final uid = _db.auth.currentUser?.id;
-    if (uid == null) return;
-    try {
-      await _local.transaction(() async {
-        await _local.delete(_local.localSpecies).go();
-        await (_local.delete(
-          _local.localCatches,
-        )..where((t) => t.userId.equals(uid))).go();
-        await _local.batch((b) {
-          b.insertAll(_local.localSpecies, [
-            for (final s in species)
-              LocalSpeciesCompanion.insert(
-                id: Value(s.id),
-                name: s.name,
-                latin: Value(s.latin),
-                habitat: s.habitat,
-              ),
-          ]);
-          b.insertAll(_local.localCatches, [
-            for (final c in catches)
-              LocalCatchesCompanion.insert(
-                id: c.id,
-                userId: uid,
-                species: c.species,
-                caughtAt: c.caughtAt,
-                place: c.place,
-                length: c.length,
-                weight: c.weight,
-                notes: c.notes,
-                latitude: Value(c.latitude),
-                longitude: Value(c.longitude),
-                photoPath: Value(c.photoPath),
-                localPhoto: Value(c.localPhoto),
-                photoSynced: c.photoSynced,
-                uploaded: c.uploaded,
-                fed: c.fed,
-                dirty: c.dirty,
-              ),
-          ]);
-        });
-      });
-    } catch (e) {
-      debugPrint('save cache error: $e');
+  /// Writes the current account's data to the phone database.
+  ///
+  /// Use upserts instead of deleting and rebuilding the whole catch table.
+  /// This preserves offline catches that are not currently present in memory
+  /// (for example, while an account's remote data is still being paged in).
+  /// Database errors deliberately propagate to the caller: an offline-first
+  /// operation must not be reported as saved when SQLite rejected the write.
+  Future<void> _saveCache({String? userId}) async {
+    final uid = userId ?? _db.auth.currentUser?.id;
+    if (uid == null) {
+      throw StateError('Cannot save the local cache without a signed-in user.');
     }
+    if (_db.auth.currentUser?.id != uid) {
+      throw StateError(
+        'The signed-in account changed before the cache was saved.',
+      );
+    }
+    if (_cacheUid != null && _cacheUid != uid) {
+      throw StateError('The in-memory cache belongs to a different account.');
+    }
+
+    // Build immutable Drift companions before the first await. A later account
+    // switch or in-memory list change cannot change which rows this write uses.
+    final speciesRows = [
+      for (final s in species)
+        LocalSpeciesCompanion.insert(
+          id: Value(s.id),
+          name: s.name,
+          latin: Value(s.latin),
+          habitat: s.habitat,
+        ),
+    ];
+    final catchRows = [
+      for (final c in catches)
+        LocalCatchesCompanion.insert(
+          id: c.id,
+          userId: uid,
+          species: c.species,
+          caughtAt: c.caughtAt,
+          place: c.place,
+          length: c.length,
+          weight: c.weight,
+          notes: c.notes,
+          latitude: Value(c.latitude),
+          longitude: Value(c.longitude),
+          photoPath: Value(c.photoPath),
+          localPhoto: Value(c.localPhoto),
+          photoSynced: c.photoSynced,
+          uploaded: c.uploaded,
+          fed: c.fed,
+          dirty: c.dirty,
+        ),
+    ];
+
+    await _local.transaction(() async {
+      await _local.batch((b) {
+        if (speciesRows.isNotEmpty) {
+          b.insertAllOnConflictUpdate(_local.localSpecies, speciesRows);
+        }
+        if (catchRows.isNotEmpty) {
+          b.insertAllOnConflictUpdate(_local.localCatches, catchRows);
+        }
+      });
+    });
   }
 
   /// Reads the phone database, so the app has data even with no internet.
+  /// This public wrapper preserves the original non-throwing behavior for any
+  /// screen that calls it directly. loadAll uses the throwing helper below.
   Future<void> loadCache() async {
-    final uid = _db.auth.currentUser?.id;
-    if (uid == null) return;
     try {
-      final sp = await _local.select(_local.localSpecies).get();
-      final rows = await (_local.select(
-        _local.localCatches,
-      )..where((t) => t.userId.equals(uid))).get();
-      species = [for (final r in sp) Species(r.id, r.name, r.latin, r.habitat)];
-      _sortSpecies();
-      catches = [
-        for (final r in rows)
-          CatchItem(
-            id: r.id,
-            species: r.species,
-            caughtAt: r.caughtAt,
-            place: r.place,
-            length: r.length,
-            weight: r.weight,
-            notes: r.notes,
-            latitude: r.latitude,
-            longitude: r.longitude,
-            photoPath: r.photoPath,
-            localPhoto: r.localPhoto,
-            photoSynced: r.photoSynced,
-            uploaded: r.uploaded,
-            fed: r.fed,
-            dirty: r.dirty,
-          ),
-      ]..sort((a, b) => b.caughtAt.compareTo(a.caughtAt));
-      notifyListeners();
+      await _loadCacheOrThrow();
     } catch (e) {
       debugPrint('load cache error: $e');
     }
   }
 
+  Future<void> _loadCacheOrThrow() async {
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+
+    final sp = await _local.select(_local.localSpecies).get();
+    final rows = await (_local.select(
+      _local.localCatches,
+    )..where((t) => t.userId.equals(uid))).get();
+
+    // Do not let a slow read for the previous account replace the current
+    // account's in-memory data after sign-out/account switching.
+    if (_db.auth.currentUser?.id != uid) return;
+
+    species = [for (final r in sp) Species(r.id, r.name, r.latin, r.habitat)];
+    _sortSpecies();
+    catches = [
+      for (final r in rows)
+        CatchItem(
+          id: r.id,
+          species: r.species,
+          caughtAt: r.caughtAt,
+          place: r.place,
+          length: r.length,
+          weight: r.weight,
+          notes: r.notes,
+          latitude: r.latitude,
+          longitude: r.longitude,
+          photoPath: r.photoPath,
+          localPhoto: r.localPhoto,
+          photoSynced: r.photoSynced,
+          uploaded: r.uploaded,
+          fed: r.fed,
+          dirty: r.dirty,
+        ),
+    ]..sort((a, b) => b.caughtAt.compareTo(a.caughtAt));
+    _cacheUid = uid;
+    notifyListeners();
+  }
+
   String? _cacheUid; // whose saved copy is loaded in memory
 
   // When the phone gets internet back, sync by itself.
-  bool _autoSync = false;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
   void _startAutoSync() {
-    if (_autoSync) return;
-    _autoSync = true;
-    Connectivity().onConnectivityChanged.listen((results) {
-      final online = results.any((r) => r != ConnectivityResult.none);
-      if (online && _db.auth.currentUser != null) loadAll();
-    });
+    _connectivitySubscription ??= Connectivity()
+        .onConnectivityChanged
+        .listen((results) {
+          final online = results.any((r) => r != ConnectivityResult.none);
+          if (online && _db.auth.currentUser != null) loadAll();
+        });
   }
 
   // --- loading and saving ---------------------------------------------------
 
-  /// Shows the saved copy at once, sends anything waiting to Supabase, then
-  /// refreshes from Supabase. With no internet you keep seeing the saved copy.
-  /// Row Level Security makes sure we only get our own catches.
+  /// Shows the saved copy, synchronizes pending changes, then refreshes online.
+  /// The signed-in user is captured at the start so an account switch cannot
+  /// write one user's in-memory catches into another user's cache.
   Future<void> loadAll() async {
     if (loading) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+
     _startAutoSync();
     loading = true;
     error = null;
     notifyListeners();
-    final uid = _db.auth.currentUser?.id;
-    if (_cacheUid != uid) {
-      _cacheUid = uid; // read this account's saved copy once per sign-in
-      await loadCache();
-    }
-    try {
-      await _syncPending(); // never throws
 
+    var serverDataLoaded = false;
+    try {
+      if (_cacheUid != uid) {
+        try {
+          await _loadCacheOrThrow();
+        } catch (cacheError) {
+          debugPrint('local cache unavailable; trying the server: $cacheError');
+          if (_db.auth.currentUser?.id != uid) return;
+          // Never leave the previous account's catches visible if its cache
+          // could not be replaced with the newly signed-in account's cache.
+          catches = [];
+          _cacheUid = null;
+        }
+        if (_db.auth.currentUser?.id != uid) return;
+      }
+
+      await _syncPending(userId: uid);
+      if (_db.auth.currentUser?.id != uid) return;
+
+      final cachedSpeciesIds = {for (final s in species) s.name: s.id};
       final sp = await _db
           .from('species')
           .select('id, common_name, scientific_name, habitat')
           .order('common_name')
-          .range(0, 999); // Supabase returns at most 1,000 rows per request
+          .range(0, 999); // Species catalog is expected to remain below 1,000.
+      if (_db.auth.currentUser?.id != uid) return;
+
       species = [
         for (final r in sp)
           Species(
@@ -292,10 +343,22 @@ class AppStore extends ChangeNotifier {
       _sortSpecies();
       debugPrint('species loaded: ${species.length}');
 
-      final rows = await _db
-          .from('catches')
-          .select('*, species(common_name)')
-          .order('caught_at', ascending: false);
+      // If the refreshed catalog adds a species or changes an ID, retry any
+      // pending catch that could not be matched against the previous cache.
+      final speciesIdsChanged =
+          cachedSpeciesIds.length != species.length ||
+          species.any((s) => cachedSpeciesIds[s.name] != s.id);
+      if (speciesIdsChanged) {
+        await _syncPending(userId: uid);
+        if (_db.auth.currentUser?.id != uid) return;
+      }
+
+      // Remember what was already in memory when the remote request started.
+      // A new catch created during pagination may upload successfully after the
+      // server snapshot was taken, so it must not be dropped from this refresh.
+      final catchIdsAtFetchStart = {for (final c in catches) c.id};
+      final rows = await _fetchAllCatchRows();
+      if (_db.auth.currentUser?.id != uid) return;
 
       final old = {for (final c in catches) c.id: c};
       final fresh = <CatchItem>[];
@@ -304,7 +367,7 @@ class AppStore extends ChangeNotifier {
         final o = old[item.id];
         if (o != null) {
           if (o.dirty) {
-            fresh.add(o); // keep edits that are not online yet
+            fresh.add(o); // Keep local edits until they are accepted online.
             continue;
           }
           if (o.localPhoto != null) {
@@ -314,125 +377,301 @@ class AppStore extends ChangeNotifier {
         }
         fresh.add(item);
       }
-      // catches saved on the phone that Supabase does not have yet
+
+      // Keep pending items missing from the server response, including edits
+      // and photo uploads. Also keep catches created during the remote request;
+      // their successful upload may have happened after the server snapshot.
       final serverIds = {for (final c in fresh) c.id};
       final pending = catches.where(
-        (c) => !c.uploaded && !serverIds.contains(c.id),
+        (c) =>
+            !serverIds.contains(c.id) &&
+            (c.waiting || !catchIdsAtFetchStart.contains(c.id)),
       );
       catches = [...pending, ...fresh]
         ..sort((a, b) => b.caughtAt.compareTo(a.caughtAt));
-      await _saveCache();
+      serverDataLoaded = true;
+
+      await _saveCache(userId: uid);
     } catch (e) {
       debugPrint('loadAll error: $e');
-      error = catches.isEmpty
-          ? 'Could not load your data. Check your internet.'
-          : 'Offline. Showing what is saved on your phone.';
+      if (serverDataLoaded) {
+        error = 'Your data loaded, but the offline copy could not be updated.';
+      } else if (catches.isEmpty) {
+        error = 'Could not load your data. Check your internet connection.';
+      } else {
+        error =
+            'Could not refresh your data. Showing saved information ' +
+            'where available.';
+      }
+    } finally {
+      loading = false;
+      notifyListeners();
     }
-    loading = false;
-    notifyListeners();
   }
 
-  /// Saves a new catch ON THE PHONE first, then sends it to Supabase. With no
-  /// internet it stays on the phone (c.waiting) and syncs later.
-  /// The database creates the fish by itself once the catch arrives.
+  /// Fetches catches in pages so accounts with more than the API's default
+  /// response limit do not silently lose older entries from the in-memory list.
+  Future<List<Map<String, dynamic>>> _fetchAllCatchRows() async {
+    const pageSize = 500;
+    final allRows = <Map<String, dynamic>>[];
+    var start = 0;
+
+    while (true) {
+      final page = await _db
+          .from('catches')
+          .select('*, species(common_name)')
+          .order('caught_at', ascending: false)
+          .order('id')
+          .range(start, start + pageSize - 1);
+      allRows.addAll(page);
+      if (page.length < pageSize) return allRows;
+      start += pageSize;
+    }
+  }
+
+  /// Saves a new catch ON THE PHONE first, then sends it to Supabase.
+  /// If SQLite cannot persist the first copy, the catch is not sent online and
+  /// the method reports the failure instead of silently losing offline data.
   Future<void> addCatch(CatchItem c) async {
+    final uid = _requireUserId();
     if (_speciesId(c.species) == null) throw Exception('Unknown species');
+    if (catches.any((existing) => existing.id == c.id)) {
+      throw StateError('A catch with this ID is already in the store.');
+    }
+
     c.uploaded = false;
     c.fed = false;
+    c.dirty = false;
     catches.insert(0, c);
+    error = null;
     notifyListeners();
-    await _saveCache();
+
     try {
-      await _syncOne(c);
+      await _saveCache(userId: uid);
+    } catch (e) {
+      if (_db.auth.currentUser?.id == uid) {
+        catches.removeWhere((item) => item.id == c.id);
+        error =
+            'The catch could not be saved on this device. Please try again.';
+        notifyListeners();
+      }
+      rethrow;
+    }
+
+    try {
+      await _syncOne(c, userId: uid);
     } on PostgrestException {
-      // The database refused it (for example length 0). Do not keep it.
-      catches.remove(c);
-      notifyListeners();
-      await _saveCache();
+      // The server rejected the catch (for example, a database constraint).
+      // Remove it only while the same account is still active.
+      if (_db.auth.currentUser?.id == uid) {
+        catches.removeWhere((item) => item.id == c.id);
+        try {
+          await _saveCache(userId: uid);
+        } catch (cacheError) {
+          debugPrint('could not remove rejected catch from cache: $cacheError');
+        }
+        notifyListeners();
+      }
       rethrow;
     } catch (e) {
-      debugPrint('saved on the phone only: $e'); // no internet
+      // A network/photo failure does not remove the locally saved catch.
+      debugPrint('saved on the phone only: $e');
+    }
+
+    if (_db.auth.currentUser?.id != uid) return;
+    try {
+      await _saveCache(userId: uid);
+    } catch (e) {
+      // The first local write succeeded, so the catch remains recoverable.
+      // A successful remote insert is still safe even if this status update
+      // could not be cached; a later refresh can reconcile it.
+      error = c.uploaded
+          ? 'The catch was uploaded, but its sync status could not be saved.'
+          : 'Catch saved locally; sync status could not be saved.';
+      debugPrint('could not update catch cache after add: $e');
     }
     notifyListeners();
-    await _saveCache();
   }
 
   /// Saves changes to an existing catch (no duplicate is made).
   Future<void> updateCatch(CatchItem c) async {
+    final uid = _requireUserId();
     if (_speciesId(c.species) == null) throw Exception('Unknown species');
+
     c.dirty = true;
+    error = null;
     notifyListeners();
-    await _saveCache();
     try {
-      await _syncOne(c);
+      // Persist the edited values and dirty flag before attempting the network.
+      await _saveCache(userId: uid);
+    } catch (e) {
+      if (_db.auth.currentUser?.id == uid) {
+        error =
+            'The changes could not be saved on this device. Please try again.';
+        notifyListeners();
+      }
+      rethrow;
+    }
+
+    try {
+      await _syncOne(c, userId: uid);
     } on PostgrestException {
-      c.dirty = false; // refused; the screen reloads the real data
+      // Keep the edit marked as pending. Clearing dirty here would make the
+      // rejected edit appear synchronized and could hide it from a later retry.
+      try {
+        await _saveCache(userId: uid);
+      } catch (cacheError) {
+        debugPrint('could not persist rejected edit status: $cacheError');
+      }
       rethrow;
     } catch (e) {
-      debugPrint('edit kept on the phone only: $e'); // no internet
+      debugPrint('edit kept on the phone only: $e');
+    }
+
+    if (_db.auth.currentUser?.id != uid) return;
+    try {
+      await _saveCache(userId: uid);
+    } catch (e) {
+      error =
+          'The edit remains in memory, but its sync status could not be saved.';
+      debugPrint('could not update catch cache after edit: $e');
     }
     notifyListeners();
-    await _saveCache();
   }
 
   /// Try again to send everything that is waiting. Returns true if done.
   Future<bool> retryPhoto(CatchItem c) async {
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return false;
     try {
-      await _syncOne(c);
+      await _syncOne(c, userId: uid);
     } catch (e) {
       debugPrint('retry error: $e');
     }
+    if (_db.auth.currentUser?.id == uid) {
+      try {
+        await _saveCache(userId: uid);
+      } catch (e) {
+        debugPrint('retry cache error: $e');
+      }
+    }
     notifyListeners();
-    await _saveCache();
     return !c.waiting;
   }
 
-  /// Sends one catch's waiting parts: the new row, or the edits, then the photo.
-  /// Throws if there is no internet or the database refuses.
-  Future<void> _syncOne(CatchItem c) async {
-    final sid = _speciesId(c.species);
-    if (sid == null) return;
-    if (!c.uploaded) {
-      await _db.from('catches').insert({'id': c.id, ..._toRow(c, sid)});
-      c.uploaded = true;
-      c.fed = true;
-      c.dirty = false;
-    } else if (c.dirty) {
-      await _db.from('catches').update(_toRow(c, sid)).eq('id', c.id);
-      c.dirty = false;
+  /// Sends one catch's waiting parts: the row/edits, then the photo.
+  /// Concurrent requests for the same catch share one in-flight operation.
+  Future<void> _syncOne(CatchItem c, {required String userId}) async {
+    if (_db.auth.currentUser?.id != userId) return;
+    final inFlight = _syncInFlight[c.id];
+    if (inFlight != null) {
+      await inFlight;
+      if (!c.waiting) return;
     }
-    if (c.needsUpload) await _uploadPhoto(c);
+
+    final operation = _performSyncOne(c, userId);
+    _syncInFlight[c.id] = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_syncInFlight[c.id], operation)) {
+        _syncInFlight.remove(c.id);
+      }
+    }
   }
 
-  /// Sends everything that is waiting. Stops quietly if there is no internet.
-  Future<void> _syncPending() async {
+  Future<void> _performSyncOne(CatchItem c, String userId) async {
+    if (_db.auth.currentUser?.id != userId) return;
+    final sid = _speciesId(c.species);
+    if (sid == null) return;
+
+    if (!c.uploaded) {
+      var rowAlreadyExisted = false;
+      final insertPayload = _toRow(c, sid);
+      try {
+        await _db.from('catches').insert({'id': c.id, ...insertPayload});
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow;
+
+        // A timeout can happen after the server committed the insert. Confirm
+        // that this exact catch is visible to the current user before treating
+        // the duplicate-key response as a successful previous upload.
+        final existing = await _db
+            .from('catches')
+            .select('id')
+            .eq('id', c.id)
+            .maybeSingle();
+        if (existing == null) rethrow;
+        rowAlreadyExisted = true;
+      }
+      if (_db.auth.currentUser?.id != userId) return;
+      c.uploaded = true;
+      c.fed = true;
+      // A duplicate can refer to an earlier insert whose values are now stale.
+      // Also preserve edits made while the insert request was in flight.
+      if (rowAlreadyExisted) {
+        c.dirty = true;
+      } else if (mapEquals(_toRow(c, sid), insertPayload)) {
+        c.dirty = false;
+      }
+    }
+
+    if (c.uploaded && c.dirty) {
+      final updatePayload = _toRow(c, sid);
+      final updated = await _db
+          .from('catches')
+          .update(updatePayload)
+          .eq('id', c.id)
+          .select('id')
+          .maybeSingle();
+      if (_db.auth.currentUser?.id != userId) return;
+      if (updated == null) {
+        throw StateError('The catch update was not confirmed by the server.');
+      }
+      // Do not clear a newer edit that arrived while this update was pending.
+      if (mapEquals(_toRow(c, sid), updatePayload)) c.dirty = false;
+    }
+
+    // This runs both after a new insert and after confirming an earlier insert,
+    // so a duplicate response cannot strand a photo that is still pending.
+    if (c.needsUpload && _db.auth.currentUser?.id == userId) {
+      await _uploadPhoto(c, userId);
+    }
+  }
+
+  /// Sends everything that is waiting. Network failures stop the queue; server
+  /// validation failures are logged and the remaining catches still get a try.
+  Future<void> _syncPending({required String userId}) async {
     for (final c in List.of(catches)) {
+      if (_db.auth.currentUser?.id != userId) break;
       if (!c.waiting) continue;
       try {
-        await _syncOne(c);
+        await _syncOne(c, userId: userId);
       } on PostgrestException catch (e) {
-        // 23505 = this id is already there (an earlier send actually worked).
-        if (e.code == '23505') {
-          c.uploaded = true;
-          c.fed = true;
-        }
-        debugPrint('sync refused: ${e.message}');
+        debugPrint('sync refused for catch ${c.id}: ${e.message}');
       } catch (e) {
         debugPrint('sync stopped (offline?): $e');
         break;
       }
     }
-    await _saveCache();
+    // A local-cache write failure should not prevent loadAll from refreshing
+    // the server copy. The final cache write in loadAll reports that failure.
+    if (_db.auth.currentUser?.id == userId) {
+      try {
+        await _saveCache(userId: userId);
+      } catch (e) {
+        debugPrint('could not save sync status to local cache: $e');
+      }
+    }
   }
 
   /// Uploads the local photo to `catch-photos/<user id>/<catch id>.jpg` and
   /// writes that path into the catch row. Never throws; returns success.
-  Future<bool> _uploadPhoto(CatchItem c) async {
+  Future<bool> _uploadPhoto(CatchItem c, String userId) async {
     final local = c.localPhoto;
-    final uid = _db.auth.currentUser?.id;
-    if (local == null || uid == null) return false;
+    if (local == null || _db.auth.currentUser?.id != userId) return false;
     try {
-      final path = '$uid/${c.id}.jpg';
+      final path = '$userId/${c.id}.jpg';
       await _db.storage
           .from(_bucket)
           .upload(
@@ -443,7 +682,16 @@ class AppStore extends ChangeNotifier {
               upsert: true, // replacing a photo overwrites the same path
             ),
           );
-      await _db.from('catches').update({'photo_path': path}).eq('id', c.id);
+      if (_db.auth.currentUser?.id != userId) return false;
+      final updated = await _db
+          .from('catches')
+          .update({'photo_path': path})
+          .eq('id', c.id)
+          .select('id')
+          .maybeSingle();
+      if (_db.auth.currentUser?.id != userId || updated == null) return false;
+      // The user may have selected a replacement while the upload was running.
+      if (c.localPhoto != local) return false;
       c.photoPath = path;
       c.photoSynced = true;
       _urlCache.remove(path);
@@ -454,7 +702,7 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  /// A temporary link to a private photo (valid 1 hour, we reuse it for 50 min).
+  /// A temporary link to a private photo (valid 1 hour; reused for 50 min).
   Future<String?> photoUrl(String path) async {
     final hit = _urlCache[path];
     if (hit != null && hit.$2.isAfter(DateTime.now())) return hit.$1;
@@ -473,6 +721,10 @@ class AppStore extends ChangeNotifier {
     catches = [];
     userName = '';
     userEmail = '';
+    shareLocation = false;
+    sharePhotos = false;
+    allowCompare = false;
+    error = null;
     _urlCache.clear();
     _cacheUid = null;
     notifyListeners();
@@ -496,6 +748,12 @@ class AppStore extends ChangeNotifier {
   }
 
   // --- helpers: convert between the app's CatchItem and a database row -----
+
+  String _requireUserId() {
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw StateError('You must be signed in to save catches.');
+    return uid;
+  }
 
   int? _speciesId(String name) {
     for (final s in species) {

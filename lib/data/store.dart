@@ -278,10 +278,19 @@ class AppStore extends ChangeNotifier {
   /// Removes a rejected new catch from SQLite as well as memory.
   /// `_saveCache` is intentionally an upsert, so it cannot remove this row.
   Future<void> _deleteCachedCatch(String catchId, String userId) async {
-    await (_local.delete(_local.localCatches)..where(
-          (t) => t.id.equals(catchId) & t.userId.equals(userId),
-        ))
-        .go();
+    // The catch id is the primary key, but verify its owner before deleting it.
+    // Keeping the check and delete in one transaction prevents another write
+    // from changing the row between those two operations.
+    await _local.transaction(() async {
+      final existing = await (_local.select(_local.localCatches)
+            ..where((t) => t.id.equals(catchId)))
+          .getSingleOrNull();
+      if (existing == null || existing.userId != userId) return;
+
+      await (_local.delete(_local.localCatches)
+            ..where((t) => t.id.equals(catchId)))
+          .go();
+    });
   }
 
   String? _cacheUid; // whose saved copy is loaded in memory
@@ -409,7 +418,7 @@ class AppStore extends ChangeNotifier {
         error = 'Could not load your data. Check your internet connection.';
       } else {
         error =
-            'Could not refresh your data. Showing saved information ' +
+            'Could not refresh your data. Showing saved information '
             'where available.';
       }
     } finally {

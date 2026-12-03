@@ -140,7 +140,6 @@ class AppStore extends ChangeNotifier {
   // Privacy switches. A new account shares nothing.
   bool shareLocation = false;
   bool sharePhotos = false;
-  bool allowCompare = false;
 
   // Signed links for private photos, kept for a while so we do not ask twice.
   final Map<String, (String, DateTime)> _urlCache = {};
@@ -746,7 +745,6 @@ class AppStore extends ChangeNotifier {
     userEmail = '';
     shareLocation = false;
     sharePhotos = false;
-    allowCompare = false;
     error = null;
     _urlCache.clear();
     _cacheUid = null;
@@ -762,11 +760,6 @@ class AppStore extends ChangeNotifier {
 
   void setSharePhotos(bool v) {
     sharePhotos = v;
-    notifyListeners();
-  }
-
-  void setAllowCompare(bool v) {
-    allowCompare = v;
     notifyListeners();
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,8 +6,10 @@ import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:location/location.dart';
 
 import '../data/photo_service.dart';
+import '../data/place_service.dart';
 import '../data/store.dart';
 import '../ui/catch_photo.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'species_picker_screen.dart';
 
@@ -29,6 +32,12 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
   double? _longitude;
   bool _saving = false;
   bool _gettingLocation = false;
+  Timer? _debounce; // waits until the user pauses typing
+  int _searchId = 0; // lets us ignore out-of-date search results
+  bool _searching = false;
+  bool _noResults = false;
+  List<PlaceSuggestion> _suggestions = const [];
+  String? _pickedLabel; // place text that came from a suggestion or GPS
   late final TextEditingController _place;
   late final TextEditingController _length;
   late final TextEditingController _weight;
@@ -46,6 +55,8 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
     _latitude = e?.latitude;
     _longitude = e?.longitude;
     _place = TextEditingController(text: e?.place ?? '');
+    // An existing location counts as "picked": editing the text clears it.
+    if (e?.latitude != null) _pickedLabel = e?.place;
     _length = TextEditingController(text: e?.length ?? '');
     _weight = TextEditingController(text: e?.weight ?? '');
     _notes = TextEditingController(text: e?.notes ?? '');
@@ -53,6 +64,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _place.dispose();
     _length.dispose();
     _weight.dispose();
@@ -163,10 +175,30 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
 
       final result = await location.getLocation();
 
+      final lat = result.latitude;
+      final lng = result.longitude;
+
+      // Turn the GPS point into a readable name (needs internet).
+      String? name;
+      try {
+        name = await PlaceService.reverse(lat, lng);
+      } catch (_) {
+        // offline: we fall back to showing the coordinates
+      }
+
       if (mounted) {
         setState(() {
-          _latitude = result.latitude;
-          _longitude = result.longitude;
+          _latitude = lat;
+          _longitude = lng;
+          // Fill the Place box, but never overwrite a name the user typed.
+          if (_place.text.trim().isEmpty || _place.text == _pickedLabel) {
+            final text =
+                name ?? '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
+            _place.text = text;
+            _pickedLabel = text;
+          }
+          _suggestions = const [];
+          _noResults = false;
         });
       }
     } catch (_) {
@@ -182,6 +214,144 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
     } finally {
       if (mounted) setState(() => _gettingLocation = false);
     }
+  }
+
+  // Called on every keystroke in the Place box.
+  void _onPlaceChanged(String text) {
+    _debounce?.cancel();
+    _searchId++;
+    final q = text.trim();
+    final fromSuggestion = text == _pickedLabel;
+    setState(() {
+      // The user edited a picked place, so its coordinates no longer fit
+      // (and the "use current location" button comes back).
+      if (_latitude != null && !fromSuggestion) {
+        _pickedLabel = null;
+        _latitude = null;
+        _longitude = null;
+      }
+      _noResults = false;
+      _suggestions = const [];
+      _searching = q.length >= 3 && !fromSuggestion;
+    });
+    if (_searching) {
+      _debounce = Timer(const Duration(milliseconds: 450), () => _search(q));
+    }
+  }
+
+  Future<void> _search(String q) async {
+    final id = _searchId;
+    var found = const <PlaceSuggestion>[];
+    try {
+      found = await PlaceService.search(
+        q,
+        nearLat: _latitude,
+        nearLng: _longitude,
+      );
+    } catch (_) {
+      // offline or busy: show "no matching places"
+    }
+    if (!mounted || id != _searchId) return;
+    setState(() {
+      _suggestions = found;
+      _noResults = found.isEmpty;
+      _searching = false;
+    });
+  }
+
+  void _pickSuggestion(PlaceSuggestion s) {
+    _debounce?.cancel();
+    _searchId++;
+    _place.value = TextEditingValue(
+      text: s.label,
+      selection: TextSelection.collapsed(offset: s.label.length),
+    );
+    setState(() {
+      _pickedLabel = s.label;
+      _latitude = s.latitude;
+      _longitude = s.longitude;
+      _suggestions = const [];
+      _searching = false;
+      _noResults = false;
+    });
+    FocusScope.of(context).unfocus();
+  }
+
+  Widget _placeSuggestions() {
+    const style = TextStyle(fontSize: 14, color: kInk);
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: kLine),
+      ),
+      child: Column(
+        children: [
+          if (_searching)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 10),
+                  Text(
+                    'Searching places...',
+                    style: TextStyle(fontSize: 13, color: kMuted),
+                  ),
+                ],
+              ),
+            ),
+          if (_noResults)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'No matching places. You can still keep what you typed.',
+                style: TextStyle(fontSize: 13, color: kMuted),
+              ),
+            ),
+          for (final s in _suggestions)
+            InkWell(
+              onTap: () => _pickSuggestion(s),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.place_outlined, size: 20, color: kMuted),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s.label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_suggestions.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 2, 12, 8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '© OpenStreetMap contributors',
+                  style: TextStyle(fontSize: 10, color: kMuted),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _save() async {
@@ -278,8 +448,16 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
                   const FieldLabel('Date and time'),
                   PickField(fmtDateTime(_when), onTap: _pickDate),
                   const FieldLabel('Place'),
-                  AppField(controller: _place, hint: 'Where did you catch it?'),
-                  TextButton.icon(
+                  AppField(
+                    controller: _place,
+                    hint: 'Where did you catch it?',
+                    onChanged: _onPlaceChanged,
+                  ),
+                  if (_searching || _noResults || _suggestions.isNotEmpty)
+                    _placeSuggestions(),
+                  // Only offered while there is no location yet.
+                  if (_latitude == null || _gettingLocation)
+                    TextButton.icon(
                     onPressed: _gettingLocation ? null : _useCurrentLocation,
                     icon: _gettingLocation
                         ? const SizedBox(
@@ -291,9 +469,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
                     label: Text(
                       _gettingLocation
                           ? 'Getting location...'
-                          : _latitude == null
-                          ? 'Use current location (optional)'
-                          : 'Location added • Tap to update',
+                          : 'Use current location',
                     ),
                   ),
                   Row(

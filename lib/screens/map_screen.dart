@@ -213,6 +213,29 @@ class _MapScreenState extends State<MapScreen> {
                       markerDirection: MarkerDirection.heading,
                     ),
                   ),
+                  // Required by OpenStreetMap's tile policy. Top-left because the
+                  // bottom of the map is covered by the Catches panel.
+                  const Align(
+                    alignment: Alignment.topLeft,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0x99FFFFFF), // white, 60% opaque
+                        borderRadius: BorderRadius.only(
+                          bottomRight: Radius.circular(6),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        child: Text(
+                          '© OpenStreetMap contributors',
+                          style: TextStyle(fontSize: 11, color: Colors.black87),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
 

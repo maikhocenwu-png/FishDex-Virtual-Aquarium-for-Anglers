@@ -53,14 +53,6 @@ class ProfileScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    InfoRow(
-                      title: 'Allow compare',
-                      subtitle: 'Friends can compare stats with you',
-                      trailing: WireSwitch(
-                        on: store.allowCompare,
-                        onChanged: store.setAllowCompare,
-                      ),
-                    ),
                     const SizedBox(height: 24),
                     OutlinePill(
                       'Sign out',

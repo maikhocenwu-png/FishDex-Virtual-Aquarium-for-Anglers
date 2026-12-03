@@ -18,10 +18,14 @@ class CatchPhoto extends StatefulWidget {
     required this.height,
     this.fit = BoxFit.cover,
     this.tapToZoom = false,
+    this.width,
   });
 
   final CatchItem item;
   final double height;
+
+  /// null = as wide as the space allows. Set it for small thumbnails.
+  final double? width;
   final BoxFit fit;
   final bool tapToZoom;
 
@@ -54,7 +58,7 @@ class _CatchPhotoState extends State<CatchPhoto> {
       borderRadius: BorderRadius.circular(8),
       child: Container(
         height: widget.height,
-        width: double.infinity,
+        width: widget.width ?? double.infinity,
         // grey bars around a photo that does not fill the box
         color: widget.fit == BoxFit.contain ? const Color(0xFFEFEFEF) : null,
         child: child,
@@ -69,28 +73,33 @@ class _CatchPhotoState extends State<CatchPhoto> {
     );
   }
 
+  // Thumbnails are too small for a text label, so they get none.
+  Widget _placeholder(String label) => PhotoBox(
+    width: widget.width,
+    height: widget.height,
+    label: widget.width == null ? label : '',
+  );
+
   @override
   Widget build(BuildContext context) {
-    final h = widget.height;
     final local = widget.item.localPhoto;
     if (local != null && File(local).existsSync()) {
       return _frame(Image.file(File(local), fit: widget.fit));
     }
-    if (_url == null) return PhotoBox(height: h, label: 'NO PHOTO');
+    if (_url == null) return _placeholder('NO PHOTO');
     return FutureBuilder<String?>(
       future: _url,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return PhotoBox(height: h, label: 'LOADING...');
+          return _placeholder('LOADING...');
         }
         final url = snap.data;
-        if (url == null) return PhotoBox(height: h, label: 'PHOTO UNAVAILABLE');
+        if (url == null) return _placeholder('PHOTO UNAVAILABLE');
         return _frame(
           Image.network(
             url,
             fit: widget.fit,
-            errorBuilder: (_, _, _) =>
-                PhotoBox(height: h, label: 'PHOTO UNAVAILABLE'),
+            errorBuilder: (_, _, _) => _placeholder('PHOTO UNAVAILABLE'),
           ),
         );
       },

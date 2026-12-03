@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/store.dart';
+import '../ui/catch_photo.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'add_catch_screen.dart';
@@ -122,6 +123,9 @@ class _CatchesTab extends StatelessWidget {
                   subtitle: c.subtitle,
                   tag: c.uploaded ? null : 'Waiting to upload',
                   species: c.species,
+                  leading: c.hasPhoto
+                      ? CatchPhoto(c, height: 60, width: 60)
+                      : null,
                   onTap: () => open(CatchDetailsScreen(catchId: c.id)),
                 ),
                 const SizedBox(height: 10),

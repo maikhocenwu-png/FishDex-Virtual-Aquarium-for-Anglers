@@ -301,6 +301,7 @@ class CatchCard extends StatelessWidget {
     required this.subtitle,
     this.tag,
     this.species,
+    this.leading,
     this.onTap,
   });
 
@@ -308,6 +309,9 @@ class CatchCard extends StatelessWidget {
   final String subtitle;
   final String? tag;
   final String? species;
+
+  /// Shown on the left, e.g. the catch photo. Falls back to the fish picture.
+  final Widget? leading;
   final VoidCallback? onTap;
 
   @override
@@ -327,9 +331,10 @@ class CatchCard extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: Row(
             children: [
-              species != null
-                  ? const PhotoBox(width: 60, height: 60)
-                  : FishTile(species: species!),
+              leading ??
+                  (species != null
+                      ? FishTile(species: species!)
+                      : const PhotoBox(width: 60, height: 60)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

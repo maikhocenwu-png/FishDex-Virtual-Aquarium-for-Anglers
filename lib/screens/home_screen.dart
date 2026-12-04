@@ -53,17 +53,41 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-class _CatchesTab extends StatelessWidget {
+class _CatchesTab extends StatefulWidget {
   const _CatchesTab({required this.open});
 
   final void Function(Widget screen) open;
+
+  @override
+  State<_CatchesTab> createState() => _CatchesTabState();
+}
+
+class _CatchesTabState extends State<_CatchesTab> {
+  String _query = '';
+  String _species = 'All';
+
+  void Function(Widget screen) get open => widget.open;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
-        final items = store.catches;
+        final all = store.catches;
+        // Filter chips: only species the user has actually caught.
+        final speciesList = <String>{for (final c in all) c.species}.toList()
+          ..sort();
+        final selected = speciesList.contains(_species) ? _species : 'All';
+        final q = _query.trim().toLowerCase();
+        final items = [
+          for (final c in all)
+            if ((selected == 'All' || c.species == selected) &&
+                (q.isEmpty ||
+                    '${c.species} ${c.place} ${c.notes}'
+                        .toLowerCase()
+                        .contains(q)))
+              c,
+        ];
         return RefreshIndicator(
           onRefresh: store.loadAll,
           child: ListView(
@@ -111,12 +135,48 @@ class _CatchesTab extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              AppField(
+                hint: 'Search species, place or notes',
+                onChanged: (v) => setState(() => _query = v),
+              ),
+              if (speciesList.length > 1) ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final name in ['All', ...speciesList])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(name),
+                            selected: selected == name,
+                            onSelected: (_) => setState(() => _species = name),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
               Text(
-                '${items.length} catches',
+                items.length == all.length
+                    ? '${all.length} catches'
+                    : '${items.length} of ${all.length} catches',
                 style: const TextStyle(fontSize: 12, color: kMuted),
               ),
               const SizedBox(height: 8),
+              if (items.isEmpty && all.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text(
+                      'No catches match your search.',
+                      style: TextStyle(fontSize: 14, color: kMuted),
+                    ),
+                  ),
+                ),
               for (final c in items) ...[
                 CatchCard(
                   title: c.species,

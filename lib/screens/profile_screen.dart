@@ -29,15 +29,19 @@ class ProfileScreen extends StatelessWidget {
                           ? null
                           : store.userEmail,
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 24),
                     const Text(
-                      'SHARING (all off by default)',
-                      style: TextStyle(fontSize: 12, color: kMuted),
+                      'Share cards',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: kInk,
+                      ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 12),
                     InfoRow(
-                      title: 'Share catch location',
-                      subtitle: 'Friends can see where you fished',
+                      title: 'Show catch location',
+                      subtitle: 'Include where you fished on shared cards',
                       trailing: WireSwitch(
                         on: store.shareLocation,
                         onChanged: store.setShareLocation,
@@ -45,14 +49,13 @@ class ProfileScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     InfoRow(
-                      title: 'Share photos',
-                      subtitle: 'Friends can see your catch photos',
+                      title: 'Show photos',
+                      subtitle: 'Include your catch photos on shared cards',
                       trailing: WireSwitch(
                         on: store.sharePhotos,
                         onChanged: store.setSharePhotos,
                       ),
                     ),
-                    const SizedBox(height: 8),
                     const SizedBox(height: 24),
                     OutlinePill(
                       'Sign out',

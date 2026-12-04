@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart' show ImageSource;
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:location/location.dart';
 
 import '../data/photo_service.dart';
@@ -160,13 +161,27 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
         permission = await location.requestPermission();
       }
 
-      if (permission != PermissionStatus.granted) {
+      final allowed =
+          permission == PermissionStatus.granted ||
+          permission == PermissionStatus.grantedLimited;
+      if (!allowed) {
         if (mounted) {
+          // After "Don't ask again" Android never shows the pop-up again,
+          // so the only way back is the app's Settings page.
+          final blocked = permission == PermissionStatus.deniedForever;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'Location not shared. You can enter a place name instead.',
+                blocked
+                    ? 'Location is blocked for FishDex. Turn it on in Settings.'
+                    : 'Location not shared. You can enter a place name instead.',
               ),
+              action: blocked
+                  ? SnackBarAction(
+                      label: 'Settings',
+                      onPressed: Geolocator.openAppSettings,
+                    )
+                  : null,
             ),
           );
         }

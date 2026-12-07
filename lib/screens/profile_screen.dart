@@ -60,6 +60,34 @@ class ProfileScreen extends StatelessWidget {
                     OutlinePill(
                       'Sign out',
                       onTap: () async {
+                        final waiting = store.catches
+                            .where((c) => c.waiting)
+                            .length;
+                        if (waiting > 0) {
+                          final leave = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Catches not uploaded yet'),
+                              content: Text(
+                                '$waiting ${waiting == 1 ? 'catch is' : 'catches are'} '
+                                'still waiting to upload. They stay saved on this '
+                                'phone and upload the next time you sign in here '
+                                'with the same account.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Stay signed in'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Sign out anyway'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (leave != true) return;
+                        }
                         try {
                           store.clear();
                           await Supabase.instance.client.auth.signOut();

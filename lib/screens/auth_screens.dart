@@ -7,6 +7,9 @@ import '../ui/widgets.dart';
 import 'home_screen.dart';
 
 void _enterApp(BuildContext context) {
+  // Load this account's catches right away. Without this the lists stay
+  // empty until something else (like pull-to-refresh) asks for them.
+  store.loadAll();
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(builder: (_) => const HomeScreen()),
     (route) => false,

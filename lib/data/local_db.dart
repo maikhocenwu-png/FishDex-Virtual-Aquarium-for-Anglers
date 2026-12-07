@@ -38,6 +38,7 @@ class LocalCatches extends Table {
   BoolColumn get uploaded => boolean()(); // the catch row is in Supabase
   BoolColumn get fed => boolean()();
   BoolColumn get dirty => boolean()(); // edited, not saved online yet
+  DateTimeColumn get lastFed => dateTime().nullable()(); // when the fish was last fed
 
   @override
   Set<Column> get primaryKey => {id};
@@ -48,7 +49,7 @@ class LocalDb extends _$LocalDb {
   LocalDb() : super(driftDatabase(name: 'fishdex'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -56,6 +57,9 @@ class LocalDb extends _$LocalDb {
       if (from < 2) {
         await m.addColumn(localCatches, localCatches.latitude);
         await m.addColumn(localCatches, localCatches.longitude);
+      }
+      if (from < 3) {
+        await m.addColumn(localCatches, localCatches.lastFed);
       }
     },
   );

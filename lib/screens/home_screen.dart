@@ -65,6 +65,21 @@ class _CatchesTab extends StatefulWidget {
 class _CatchesTabState extends State<_CatchesTab> {
   String _query = '';
   String _species = 'All';
+  String _range = 'Any time';
+
+  static const _ranges = ['Any time', 'Last 7 days', 'Last 30 days', 'This year'];
+
+  bool _inRange(DateTime d) {
+    final now = DateTime.now();
+    if (_range == 'Last 7 days') {
+      return now.difference(d) <= const Duration(days: 7);
+    }
+    if (_range == 'Last 30 days') {
+      return now.difference(d) <= const Duration(days: 30);
+    }
+    if (_range == 'This year') return d.year == now.year;
+    return true;
+  }
 
   void Function(Widget screen) get open => widget.open;
 
@@ -82,6 +97,7 @@ class _CatchesTabState extends State<_CatchesTab> {
         final items = [
           for (final c in all)
             if ((selected == 'All' || c.species == selected) &&
+                _inRange(c.caughtAt) &&
                 (q.isEmpty ||
                     '${c.species} ${c.place} ${c.notes}'
                         .toLowerCase()
@@ -159,6 +175,23 @@ class _CatchesTabState extends State<_CatchesTab> {
                   ),
                 ),
               ],
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final r in _ranges)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(r),
+                          selected: _range == r,
+                          onSelected: (_) => setState(() => _range = r),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 12),
               Text(
                 items.length == all.length
@@ -181,7 +214,7 @@ class _CatchesTabState extends State<_CatchesTab> {
                 CatchCard(
                   title: c.species,
                   subtitle: c.subtitle,
-                  tag: c.uploaded ? null : 'Waiting to upload',
+                  tag: store.syncLabel(c),
                   species: c.species,
                   leading: c.hasPhoto
                       ? CatchPhoto(c, height: 60, width: 60)
@@ -231,6 +264,15 @@ class _AquariumTab extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (c.hungry)
+              const Text(
+                'Hungry',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Color(0xFF9A3412),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
           ],
         ),
       ),
@@ -243,6 +285,7 @@ class _AquariumTab extends StatelessWidget {
       listenable: store,
       builder: (context, _) {
         final fish = store.catches.where((c) => c.fed).toList();
+        final hungryCount = fish.where((c) => c.hungry).length;
         return Column(
           children: [
             Expanded(
@@ -289,13 +332,23 @@ class _AquariumTab extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${fish.length} fish in your aquarium',
+                      hungryCount == 0
+                          ? '${fish.length} fish, all fed'
+                          : '${fish.length} fish, $hungryCount hungry',
                       style: const TextStyle(fontSize: 13, color: kMuted),
                     ),
                   ),
                   OutlinePill(
+                    'Feed all',
+                    width: 96,
+                    height: 40,
+                    fontSize: 14,
+                    onTap: hungryCount == 0 ? null : store.feedAllHungry,
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinePill(
                     'Share',
-                    width: 110,
+                    width: 96,
                     height: 40,
                     fontSize: 14,
                     onTap: () => open(const ShareScreen()),

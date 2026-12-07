@@ -50,12 +50,20 @@ class CatchDetailsScreen extends StatelessWidget {
                     Wrap(
                       spacing: 8,
                       children: [
-                        if (c.fed) const Tag('Fed'),
-                        Tag(
-                          !c.waiting ? 'Uploaded' : 'Waiting to upload',
-                        ),
+                        if (c.fed) Tag(c.hungry ? 'Hungry' : 'Fed'),
+                        Tag(store.syncLabel(c) ?? 'Uploaded'),
                       ],
                     ),
+                    if (store.syncProblems[c.id] != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        store.syncProblems[c.id]!,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFFB00020),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     InfoRow(title: 'Caught', subtitle: fmtDateTime(c.caughtAt)),
                     const SizedBox(height: 8),
@@ -71,6 +79,10 @@ class CatchDetailsScreen extends StatelessWidget {
                       subtitle: c.notes.isEmpty ? 'None' : c.notes,
                     ),
                     const SizedBox(height: 20),
+                    if (c.fed && c.hungry) ...[
+                      DarkButton('Feed fish', onTap: () => store.feed(c)),
+                      const SizedBox(height: 10),
+                    ],
                     DarkButton(
                       'Edit catch',
                       onTap: () => Navigator.of(context).push(

@@ -474,6 +474,17 @@ class $LocalCatchesTable extends LocalCatches
       'CHECK ("dirty" IN (0, 1))',
     ),
   );
+  static const VerificationMeta _lastFedMeta = const VerificationMeta(
+    'lastFed',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastFed = GeneratedColumn<DateTime>(
+    'last_fed',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -492,6 +503,7 @@ class $LocalCatchesTable extends LocalCatches
     uploaded,
     fed,
     dirty,
+    lastFed,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -625,6 +637,12 @@ class $LocalCatchesTable extends LocalCatches
     } else if (isInserting) {
       context.missing(_dirtyMeta);
     }
+    if (data.containsKey('last_fed')) {
+      context.handle(
+        _lastFedMeta,
+        lastFed.isAcceptableOrUnknown(data['last_fed']!, _lastFedMeta),
+      );
+    }
     return context;
   }
 
@@ -698,6 +716,10 @@ class $LocalCatchesTable extends LocalCatches
         DriftSqlType.bool,
         data['${effectivePrefix}dirty'],
       )!,
+      lastFed: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_fed'],
+      ),
     );
   }
 
@@ -724,6 +746,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
   final bool uploaded;
   final bool fed;
   final bool dirty;
+  final DateTime? lastFed;
   const CatchRow({
     required this.id,
     required this.userId,
@@ -741,6 +764,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
     required this.uploaded,
     required this.fed,
     required this.dirty,
+    this.lastFed,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -769,6 +793,9 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
     map['uploaded'] = Variable<bool>(uploaded);
     map['fed'] = Variable<bool>(fed);
     map['dirty'] = Variable<bool>(dirty);
+    if (!nullToAbsent || lastFed != null) {
+      map['last_fed'] = Variable<DateTime>(lastFed);
+    }
     return map;
   }
 
@@ -798,6 +825,9 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
       uploaded: Value(uploaded),
       fed: Value(fed),
       dirty: Value(dirty),
+      lastFed: lastFed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastFed),
     );
   }
 
@@ -823,6 +853,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
       uploaded: serializer.fromJson<bool>(json['uploaded']),
       fed: serializer.fromJson<bool>(json['fed']),
       dirty: serializer.fromJson<bool>(json['dirty']),
+      lastFed: serializer.fromJson<DateTime?>(json['lastFed']),
     );
   }
   @override
@@ -845,6 +876,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
       'uploaded': serializer.toJson<bool>(uploaded),
       'fed': serializer.toJson<bool>(fed),
       'dirty': serializer.toJson<bool>(dirty),
+      'lastFed': serializer.toJson<DateTime?>(lastFed),
     };
   }
 
@@ -865,6 +897,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
     bool? uploaded,
     bool? fed,
     bool? dirty,
+    Value<DateTime?> lastFed = const Value.absent(),
   }) => CatchRow(
     id: id ?? this.id,
     userId: userId ?? this.userId,
@@ -882,6 +915,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
     uploaded: uploaded ?? this.uploaded,
     fed: fed ?? this.fed,
     dirty: dirty ?? this.dirty,
+    lastFed: lastFed.present ? lastFed.value : this.lastFed,
   );
   CatchRow copyWithCompanion(LocalCatchesCompanion data) {
     return CatchRow(
@@ -905,6 +939,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
       uploaded: data.uploaded.present ? data.uploaded.value : this.uploaded,
       fed: data.fed.present ? data.fed.value : this.fed,
       dirty: data.dirty.present ? data.dirty.value : this.dirty,
+      lastFed: data.lastFed.present ? data.lastFed.value : this.lastFed,
     );
   }
 
@@ -926,7 +961,8 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
           ..write('photoSynced: $photoSynced, ')
           ..write('uploaded: $uploaded, ')
           ..write('fed: $fed, ')
-          ..write('dirty: $dirty')
+          ..write('dirty: $dirty, ')
+          ..write('lastFed: $lastFed')
           ..write(')'))
         .toString();
   }
@@ -949,6 +985,7 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
     uploaded,
     fed,
     dirty,
+    lastFed,
   );
   @override
   bool operator ==(Object other) =>
@@ -969,7 +1006,8 @@ class CatchRow extends DataClass implements Insertable<CatchRow> {
           other.photoSynced == this.photoSynced &&
           other.uploaded == this.uploaded &&
           other.fed == this.fed &&
-          other.dirty == this.dirty);
+          other.dirty == this.dirty &&
+          other.lastFed == this.lastFed);
 }
 
 class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
@@ -989,6 +1027,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
   final Value<bool> uploaded;
   final Value<bool> fed;
   final Value<bool> dirty;
+  final Value<DateTime?> lastFed;
   final Value<int> rowid;
   const LocalCatchesCompanion({
     this.id = const Value.absent(),
@@ -1007,6 +1046,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
     this.uploaded = const Value.absent(),
     this.fed = const Value.absent(),
     this.dirty = const Value.absent(),
+    this.lastFed = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalCatchesCompanion.insert({
@@ -1026,6 +1066,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
     required bool uploaded,
     required bool fed,
     required bool dirty,
+    this.lastFed = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        userId = Value(userId),
@@ -1056,6 +1097,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
     Expression<bool>? uploaded,
     Expression<bool>? fed,
     Expression<bool>? dirty,
+    Expression<DateTime>? lastFed,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1075,6 +1117,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
       if (uploaded != null) 'uploaded': uploaded,
       if (fed != null) 'fed': fed,
       if (dirty != null) 'dirty': dirty,
+      if (lastFed != null) 'last_fed': lastFed,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1096,6 +1139,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
     Value<bool>? uploaded,
     Value<bool>? fed,
     Value<bool>? dirty,
+    Value<DateTime?>? lastFed,
     Value<int>? rowid,
   }) {
     return LocalCatchesCompanion(
@@ -1115,6 +1159,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
       uploaded: uploaded ?? this.uploaded,
       fed: fed ?? this.fed,
       dirty: dirty ?? this.dirty,
+      lastFed: lastFed ?? this.lastFed,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1170,6 +1215,9 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
     if (dirty.present) {
       map['dirty'] = Variable<bool>(dirty.value);
     }
+    if (lastFed.present) {
+      map['last_fed'] = Variable<DateTime>(lastFed.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1195,6 +1243,7 @@ class LocalCatchesCompanion extends UpdateCompanion<CatchRow> {
           ..write('uploaded: $uploaded, ')
           ..write('fed: $fed, ')
           ..write('dirty: $dirty, ')
+          ..write('lastFed: $lastFed, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1415,6 +1464,7 @@ typedef $$LocalCatchesTableCreateCompanionBuilder =
       required bool uploaded,
       required bool fed,
       required bool dirty,
+      Value<DateTime?> lastFed,
       Value<int> rowid,
     });
 typedef $$LocalCatchesTableUpdateCompanionBuilder =
@@ -1435,6 +1485,7 @@ typedef $$LocalCatchesTableUpdateCompanionBuilder =
       Value<bool> uploaded,
       Value<bool> fed,
       Value<bool> dirty,
+      Value<DateTime?> lastFed,
       Value<int> rowid,
     });
 
@@ -1524,6 +1575,11 @@ class $$LocalCatchesTableFilterComposer
 
   ColumnFilters<bool> get dirty => $composableBuilder(
     column: $table.dirty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastFed => $composableBuilder(
+    column: $table.lastFed,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -1616,6 +1672,11 @@ class $$LocalCatchesTableOrderingComposer
     column: $table.dirty,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<DateTime> get lastFed => $composableBuilder(
+    column: $table.lastFed,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$LocalCatchesTableAnnotationComposer
@@ -1678,6 +1739,9 @@ class $$LocalCatchesTableAnnotationComposer
 
   GeneratedColumn<bool> get dirty =>
       $composableBuilder(column: $table.dirty, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastFed =>
+      $composableBuilder(column: $table.lastFed, builder: (column) => column);
 }
 
 class $$LocalCatchesTableTableManager
@@ -1724,6 +1788,7 @@ class $$LocalCatchesTableTableManager
                 Value<bool> uploaded = const Value.absent(),
                 Value<bool> fed = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
+                Value<DateTime?> lastFed = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LocalCatchesCompanion(
                 id: id,
@@ -1742,6 +1807,7 @@ class $$LocalCatchesTableTableManager
                 uploaded: uploaded,
                 fed: fed,
                 dirty: dirty,
+                lastFed: lastFed,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -1762,6 +1828,7 @@ class $$LocalCatchesTableTableManager
                 required bool uploaded,
                 required bool fed,
                 required bool dirty,
+                Value<DateTime?> lastFed = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LocalCatchesCompanion.insert(
                 id: id,
@@ -1780,6 +1847,7 @@ class $$LocalCatchesTableTableManager
                 uploaded: uploaded,
                 fed: fed,
                 dirty: dirty,
+                lastFed: lastFed,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

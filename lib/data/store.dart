@@ -75,6 +75,7 @@ class CatchItem {
     this.dirty = false,
     this.latitude,
     this.longitude,
+    this.lastFed,
   });
 
   final String id;
@@ -98,6 +99,19 @@ class CatchItem {
 
   bool uploaded;
   bool fed; // true = this catch has a fish in the aquarium
+
+  /// When the angler last fed this fish (null = never). Saved on the phone
+  /// and sent to the `aquarium_fish` table when online.
+  DateTime? lastFed;
+
+  /// A fish gets hungry 6 hours after it was last fed.
+  static const hungryAfter = Duration(hours: 6);
+
+  /// Hungry = never fed, or last fed 6 hours ago or more.
+  bool get hungry {
+    final f = lastFed;
+    return f == null || DateTime.now().difference(f) >= hungryAfter;
+  }
 
   /// true = edited on the phone, the changes are not saved online yet.
   bool dirty;
@@ -144,6 +158,89 @@ class AppStore extends ChangeNotifier {
   // Signed links for private photos, kept for a while so we do not ask twice.
   final Map<String, (String, DateTime)> _urlCache = {};
   final Map<String, Future<void>> _syncInFlight = {};
+
+  // Upload progress shown on each catch.
+  final Set<String> uploadingIds = {};
+  final Map<String, String> syncProblems = {}; // catch id -> why it failed
+
+  /// Short status for a catch: null when everything is uploaded.
+  String? syncLabel(CatchItem c) {
+    if (uploadingIds.contains(c.id)) return 'Uploading...';
+    if (!c.waiting) return null;
+    return syncProblems.containsKey(c.id) ? 'Upload failed' : 'Waiting to upload';
+  }
+
+  void _noteSyncResult(CatchItem c) {
+    if (!c.waiting) {
+      syncProblems.remove(c.id);
+    } else if (c.uploaded && !c.dirty && c.needsUpload) {
+      syncProblems[c.id] = 'The photo could not be uploaded yet.';
+    }
+  }
+
+  // --- feeding (stored on the phone with the catch) -------------------------
+
+  Future<void> feed(CatchItem c) => _feedFish([c]);
+
+  Future<void> feedAllHungry() =>
+      _feedFish([for (final c in catches) if (c.fed && c.hungry) c]);
+
+  DateTime? _laterOf(DateTime? a, DateTime? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isAfter(b) ? a : b;
+  }
+
+  /// Feeding times live in the `aquarium_fish` table (made by the database
+  /// when a catch is saved). Never throws: offline just means "not yet".
+  Future<Map<String, DateTime>> _fetchFishFed() async {
+    try {
+      final rows = await _db
+          .from('aquarium_fish')
+          .select('catch_id, last_fed_at');
+      return {
+        for (final r in rows)
+          if (r['last_fed_at'] != null)
+            r['catch_id'] as String: DateTime.parse(
+              r['last_fed_at'] as String,
+            ).toLocal(),
+      };
+    } catch (e) {
+      debugPrint('could not load feeding times: $e');
+      return {};
+    }
+  }
+
+  /// Tells the server when a fish was fed. A fish exists on the server only
+  /// after its catch has uploaded. Never throws; loadAll retries later.
+  Future<void> _pushFed(CatchItem c) async {
+    final t = c.lastFed;
+    if (t == null || !c.fed) return;
+    try {
+      await _db
+          .from('aquarium_fish')
+          .update({'last_fed_at': t.toUtc().toIso8601String()})
+          .eq('catch_id', c.id);
+    } catch (e) {
+      debugPrint('could not send feeding: $e');
+    }
+  }
+
+  Future<void> _feedFish(List<CatchItem> fish) async {
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null || fish.isEmpty) return;
+    final now = DateTime.now();
+    for (final c in fish) {
+      c.lastFed = now;
+    }
+    notifyListeners();
+    try {
+      await _saveCache(userId: uid);
+    } catch (e) {
+      debugPrint('could not save feeding: $e');
+    }
+    await Future.wait([for (final c in fish) _pushFed(c)]);
+  }
 
   // --- local copy on the phone ---------------------------------------------
 
@@ -209,6 +306,7 @@ class AppStore extends ChangeNotifier {
           uploaded: c.uploaded,
           fed: c.fed,
           dirty: c.dirty,
+          lastFed: Value(c.lastFed),
         ),
     ];
 
@@ -268,6 +366,7 @@ class AppStore extends ChangeNotifier {
           uploaded: r.uploaded,
           fed: r.fed,
           dirty: r.dirty,
+          lastFed: r.lastFed,
         ),
     ]..sort((a, b) => b.caughtAt.compareTo(a.caughtAt));
     _cacheUid = uid;
@@ -375,14 +474,24 @@ class AppStore extends ChangeNotifier {
       // server snapshot was taken, so it must not be dropped from this refresh.
       final catchIdsAtFetchStart = {for (final c in catches) c.id};
       final rows = await _fetchAllCatchRows();
+      final fishFed = await _fetchFishFed();
       if (_db.auth.currentUser?.id != uid) return;
 
       final old = {for (final c in catches) c.id: c};
       final fresh = <CatchItem>[];
+      final feedToSend = <CatchItem>[]; // fed on the phone, server not told yet
       for (final r in rows) {
         final item = _fromRow(r);
         final o = old[item.id];
+        // Keep the later of the phone's and the server's feeding time.
+        final merged = _laterOf(o?.lastFed, fishFed[item.id]);
+        item.lastFed = merged;
+        final serverFed = fishFed[item.id];
+        if (merged != null && (serverFed == null || merged.isAfter(serverFed))) {
+          feedToSend.add(item);
+        }
         if (o != null) {
+          o.lastFed = merged;
           if (o.dirty) {
             fresh.add(o); // Keep local edits until they are accepted online.
             continue;
@@ -409,6 +518,7 @@ class AppStore extends ChangeNotifier {
       serverDataLoaded = true;
 
       await _saveCache(userId: uid);
+      await Future.wait([for (final c in feedToSend) _pushFed(c)]);
     } catch (e) {
       debugPrint('loadAll error: $e');
       if (serverDataLoaded) {
@@ -593,12 +703,22 @@ class AppStore extends ChangeNotifier {
 
     final operation = _performSyncOne(c, userId);
     _syncInFlight[c.id] = operation;
+    uploadingIds.add(c.id);
+    notifyListeners();
     try {
       await operation;
+      _noteSyncResult(c);
+    } catch (e) {
+      syncProblems[c.id] = e is PostgrestException
+          ? 'The server refused it: ${e.message}'
+          : 'Could not reach the server. It will retry when you are back online.';
+      rethrow;
     } finally {
       if (identical(_syncInFlight[c.id], operation)) {
         _syncInFlight.remove(c.id);
       }
+      uploadingIds.remove(c.id);
+      notifyListeners();
     }
   }
 
@@ -746,6 +866,8 @@ class AppStore extends ChangeNotifier {
     shareLocation = false;
     sharePhotos = false;
     error = null;
+    uploadingIds.clear();
+    syncProblems.clear();
     _urlCache.clear();
     _cacheUid = null;
     notifyListeners();

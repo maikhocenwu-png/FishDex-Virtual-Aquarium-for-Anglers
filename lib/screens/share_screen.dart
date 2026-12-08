@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/store.dart';
+import '../ui/night.dart';
 import '../ui/share_card.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -44,6 +45,64 @@ class _ShareScreenState extends State<ShareScreen> {
   String _photoKey = '';
 
   bool _sharing = false;
+
+  /// How many individual fish cards go along with the aquarium card.
+  static const int _maxFishCards = 12;
+
+  /// One key per fish card, so each can be drawn into its own picture.
+  final Map<String, GlobalKey> _fishKeys = {};
+  GlobalKey _fishKey(String id) => _fishKeys.putIfAbsent(id, GlobalKey.new);
+
+  /// The photo (if allowed) for each fish card, already loaded.
+  final Map<String, List<SharePhoto>> _fishPhotos = {};
+  String _fishPhotoKey = '';
+
+  /// The fish that get their own card when the aquarium is shared: newest first.
+  List<CatchItem> _fishForCards() {
+    final fish = [for (final c in store.catches) if (c.fed) c]
+      ..sort((a, b) => b.caughtAt.compareTo(a.caughtAt));
+    return fish.take(_maxFishCards).toList();
+  }
+
+  ShareCardData _fishData(CatchItem c) => catchShare(
+    c,
+    shareLocation: store.shareLocation,
+    sharePhotos: store.sharePhotos,
+  );
+
+  /// Loads the photo of every fish card once per set of fish and privacy
+  /// settings, after the frame is drawn.
+  void _scheduleFishPhotos(List<CatchItem> fish) {
+    final ids = [
+      for (final c in fish) '${c.id}|${c.localPhoto}|${c.photoPath}',
+    ].join(',');
+    final key = '${store.sharePhotos}|$ids';
+    if (key == _fishPhotoKey) return;
+    _fishPhotoKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final loaded = await _resolveFishPhotos(fish);
+      if (!mounted) return;
+      setState(() {
+        _fishPhotos
+          ..clear()
+          ..addAll(loaded);
+      });
+    });
+  }
+
+  Future<Map<String, List<SharePhoto>>> _resolveFishPhotos(
+    List<CatchItem> fish,
+  ) async {
+    final out = <String, List<SharePhoto>>{};
+    for (final c in fish) {
+      out[c.id] = await _fishData(c).resolvePhotos(store.photoUrl);
+    }
+    return out;
+  }
+
+  /// Photos a fish card may show right now (none when photos are private).
+  List<SharePhoto> _fishPhotosFor(String id) =>
+      store.sharePhotos ? (_fishPhotos[id] ?? const []) : const [];
 
   /// The catch to share, or null when the whole aquarium is shared.
   CatchItem? get _oneCatch {
@@ -107,8 +166,20 @@ class _ShareScreenState extends State<ShareScreen> {
       if (!mounted) return;
       await _precachePhotos(photos);
       if (!mounted) return;
-      setState(() => _photos = photos);
-      await _savePictureAndShare(data);
+      final fish = data.single ? <CatchItem>[] : _fishForCards();
+      final fishPhotos = await _resolveFishPhotos(fish);
+      for (final list in fishPhotos.values) {
+        if (!mounted) return;
+        await _precachePhotos(list);
+      }
+      if (!mounted) return;
+      setState(() {
+        _photos = photos;
+        _fishPhotos
+          ..clear()
+          ..addAll(fishPhotos);
+      });
+      await _savePictureAndShare(data, fish);
     } catch (e) {
       debugPrint('share error: $e');
       if (!mounted) return;
@@ -118,9 +189,10 @@ class _ShareScreenState extends State<ShareScreen> {
     }
   }
 
-  Future<void> _savePictureAndShare(ShareCardData data) async {
+  /// Draws one card into a PNG file in [dir].
+  Future<XFile> _capture(GlobalKey key, String name, Directory dir) async {
     final boundary =
-        _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+        key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) throw StateError('The card is not ready yet');
     await _waitForPaint(boundary);
 
@@ -129,13 +201,29 @@ class _ShareScreenState extends State<ShareScreen> {
     image.dispose();
     if (bytes == null) throw StateError('Could not draw the picture');
 
-    final dir = await getTemporaryDirectory();
-    final file = File(p.join(dir.path, shareFileName(data)));
+    final file = File(p.join(dir.path, name));
     await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+    return XFile(file.path, mimeType: 'image/png');
+  }
+
+  /// Saves the aquarium card and, when sharing the aquarium, a card for each
+  /// fish, then opens the share sheet with all of the pictures together.
+  Future<void> _savePictureAndShare(
+    ShareCardData data,
+    List<CatchItem> fish,
+  ) async {
+    final dir = await getTemporaryDirectory();
+    final files = [await _capture(_cardKey, shareFileName(data), dir)];
+    for (var i = 0; i < fish.length; i++) {
+      final name = shareFileName(
+        _fishData(fish[i]),
+      ).replaceFirst('fishdex-', 'fishdex-fish${i + 1}-');
+      files.add(await _capture(_fishKey(fish[i].id), name, dir));
+    }
 
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, mimeType: 'image/png')],
+        files: files,
         text: data.caption,
         title: data.title,
         subject: data.title,
@@ -218,6 +306,10 @@ class _ShareScreenState extends State<ShareScreen> {
         final data = _buildData();
         if (!missing) _schedulePhotos(data);
         final photos = _visiblePhotos(data);
+        final fishCards = (missing || data.single)
+            ? <CatchItem>[]
+            : _fishForCards();
+        if (fishCards.isNotEmpty) _scheduleFishPhotos(fishCards);
         final canShare = !missing && !data.isEmpty && !_sharing;
 
         return Scaffold(
@@ -253,13 +345,49 @@ class _ShareScreenState extends State<ShareScreen> {
                           ),
                           const SizedBox(height: 10),
                           Center(
-                            child: RepaintBoundary(
-                              key: _cardKey,
-                              child: MediaQuery.withNoTextScaling(
-                                child: ShareCard(data: data, photos: photos),
+                            // NightExempt is outside the RepaintBoundary, so
+                            // the saved picture is the plain white card in
+                            // night mode too.
+                            child: NightExempt(
+                              child: RepaintBoundary(
+                                key: _cardKey,
+                                child: MediaQuery.withNoTextScaling(
+                                  child: ShareCard(data: data, photos: photos),
+                                ),
                               ),
                             ),
                           ),
+                        ],
+                        if (fishCards.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          Text(
+                            fishCards.length == 1
+                                ? 'Your fish also gets its own card, shared '
+                                      'together with the aquarium'
+                                : 'Each of your ${fishCards.length} newest '
+                                      'fish also gets its own card, shared '
+                                      'together with the aquarium',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: kMuted,
+                            ),
+                          ),
+                          for (final c in fishCards) ...[
+                            const SizedBox(height: 12),
+                            Center(
+                              child: NightExempt(
+                                child: RepaintBoundary(
+                                  key: _fishKey(c.id),
+                                  child: MediaQuery.withNoTextScaling(
+                                    child: ShareCard(
+                                      data: _fishData(c),
+                                      photos: _fishPhotosFor(c.id),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 16),
                         // The same switches as Profile and privacy, right here,
@@ -287,7 +415,11 @@ class _ShareScreenState extends State<ShareScreen> {
                           const SizedBox(height: 10),
                         ],
                         DarkButton(
-                          _sharing ? 'Preparing the picture...' : 'Share',
+                          _sharing
+                              ? 'Preparing the pictures...'
+                              : fishCards.isEmpty
+                              ? 'Share'
+                              : 'Share ${fishCards.length + 1} cards',
                           key: _buttonKey,
                           enabled: canShare,
                           onTap: () => _share(data),

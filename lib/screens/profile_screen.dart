@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/store.dart';
+import '../ui/aquarium_extras.dart';
+import '../ui/night.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'auth_screens.dart';
@@ -23,6 +25,8 @@ class ProfileScreen extends StatelessWidget {
                 child: SafeArea(top: false, child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    const ProfilePhoto(),
+                    const SizedBox(height: 16),
                     InfoRow(
                       title: store.userName,
                       subtitle: store.userEmail.isEmpty
@@ -54,6 +58,27 @@ class ProfileScreen extends StatelessWidget {
                       trailing: WireSwitch(
                         on: store.sharePhotos,
                         onChanged: store.setSharePhotos,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Appearance',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: kInk,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ListenableBuilder(
+                      listenable: appLook,
+                      builder: (context, _) => InfoRow(
+                        title: 'Night mode',
+                        subtitle: 'Dark colors for the whole app and the aquarium',
+                        trailing: WireSwitch(
+                          on: appLook.night,
+                          onChanged: appLook.setNight,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 24),

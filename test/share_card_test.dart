@@ -72,13 +72,22 @@ void main() {
       expect(data.photoSources, isEmpty);
     });
 
-    test('collects at most three photos', () {
+    test('gives every fish on the card its own photo', () {
       final data = aquariumShare(
         [for (var i = 0; i < 5; i++) _catch(id: '$i', photoPath: 'user/$i.jpg')],
         shareLocation: false,
         sharePhotos: true,
       );
-      expect(data.photoSources.length, 3);
+      expect(data.photoSources.length, 5);
+    });
+
+    test('collects photos only for the fish drawn on the card', () {
+      final data = aquariumShare(
+        [for (var i = 0; i < 12; i++) _catch(id: '$i', photoPath: 'user/$i.jpg')],
+        shareLocation: false,
+        sharePhotos: true,
+      );
+      expect(data.photoSources.length, data.fish.length);
     });
 
     test('only counts fish that are in the aquarium', () {

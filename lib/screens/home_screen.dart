@@ -285,13 +285,14 @@ class _AquariumTabState extends State<_AquariumTab>
   double _h = 0;
   List<CatchItem> _fish = const [];
   bool _decorating = false;
+  DecorItem? _selected; // the decoration picked in decoration mode
 
   void Function(Widget screen) get open => widget.open;
 
   @override
   void initState() {
     super.initState();
-    aquariumPrefs.ensureLoaded();
+    aquariumPrefs.ensureLoaded().then((_) => aquariumPrefs.sync());
     // The controller is only used as a steady "every frame" clock.
     _ticker = AnimationController(vsync: this, duration: const Duration(hours: 1))
       ..addListener(_tick)
@@ -462,19 +463,33 @@ class _AquariumTabState extends State<_AquariumTab>
       child: IgnorePointer(
         ignoring: !_decorating,
         child: GestureDetector(
+          onTap: () => setState(() => _selected = d),
+          onPanStart: (_) => setState(() => _selected = d),
           onPanUpdate: (u) => aquariumPrefs.moveDecor(
             d,
             u.delta.dx / freeW,
             u.delta.dy / freeH,
           ),
           onPanEnd: (_) => aquariumPrefs.saveNow(),
-          onLongPress: () => aquariumPrefs.removeDecor(d),
+          onLongPress: () {
+            if (_selected == d) _selected = null;
+            aquariumPrefs.removeDecor(d);
+          },
           child: DecoratedBox(
             decoration: BoxDecoration(
-              border: _decorating ? Border.all(color: Colors.white70) : null,
+              border: !_decorating
+                  ? null
+                  : _selected == d
+                  ? Border.all(color: Colors.white, width: 2.5)
+                  : Border.all(color: Colors.white54),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: DecorArt(d.type, size: _decorSize),
+            child: DecorArt(
+              d.type,
+              size: _decorSize,
+              clock: _clock,
+              phase: (d.hashCode % 628) / 100,
+            ),
           ),
         ),
       ),
@@ -483,7 +498,22 @@ class _AquariumTabState extends State<_AquariumTab>
 
   void _finishDecorating() {
     aquariumPrefs.saveNow();
-    setState(() => _decorating = false);
+    setState(() {
+      _decorating = false;
+      _selected = null;
+    });
+  }
+
+  void _removeSelected() {
+    final d = _selected;
+    if (d == null) return;
+    _selected = null;
+    aquariumPrefs.removeDecor(d);
+  }
+
+  void _removeAll() {
+    _selected = null;
+    aquariumPrefs.clearDecor();
   }
 
   void _chooseLook() {
@@ -625,40 +655,62 @@ class _AquariumTabState extends State<_AquariumTab>
   Widget _decorBar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final type in decorTypes)
-                    InkWell(
-                      onTap: () => aquariumPrefs.addDecor(type),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: Column(
-                          children: [
-                            DecorArt(type, size: 36),
-                            Text(type, style: const TextStyle(fontSize: 10)),
-                          ],
-                        ),
+          // Tap an item to add it to the tank.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final type in decorTypes)
+                  InkWell(
+                    onTap: () => aquariumPrefs.addDecor(type),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: Column(
+                        children: [
+                          DecorArt(type, size: 36),
+                          Text(type, style: const TextStyle(fontSize: 10)),
+                        ],
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          OutlinePill(
-            'Done',
-            width: 84,
-            height: 40,
-            fontSize: 14,
-            onTap: _finishDecorating,
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinePill(
+                  'Remove',
+                  height: 40,
+                  fontSize: 14,
+                  onTap: _selected == null ? null : _removeSelected,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinePill(
+                  'Remove all',
+                  height: 40,
+                  fontSize: 14,
+                  onTap: aquariumPrefs.decor.isEmpty ? null : _removeAll,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinePill(
+                  'Done',
+                  height: 40,
+                  fontSize: 14,
+                  onTap: _finishDecorating,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -716,8 +768,9 @@ class _AquariumTabState extends State<_AquariumTab>
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: _decorating
                   ? const Text(
-                      'Decoration mode: drag an item to move it, hold it to '
-                      'remove it. Press Done to lock them in place.',
+                      'Decoration mode: tap an item to add it, tap one in the tank to '
+                      'select it, drag to move it, then Remove. Press Done to '
+                      'lock everything in place.',
                       style: TextStyle(fontSize: 12, color: kMuted),
                     )
                   : Row(

@@ -69,14 +69,21 @@ class DecorItem {
   double y;
 }
 
-/// Aquarium settings that live on this phone only (nothing goes to Supabase):
-/// tank look, decorations and the profile picture. They are saved
-/// in a small file per account.
+/// Aquarium settings: tank look, decorations and the profile picture. They
+/// are saved in a small file per account on this phone. The look and the
+/// decorations are also copied to Supabase (table aquarium_settings) so every
+/// phone signed in to the account shows the same tank. The profile picture
+/// stays on this phone.
 class AquariumPrefs extends ChangeNotifier {
   String look = 'Ocean';
   final List<DecorItem> decor = [];
   String? profilePhoto;
   String? _uid;
+
+  /// When the tank style or decorations last changed (milliseconds). The
+  /// newer copy, on this phone or in Supabase, wins when the two are compared.
+  int modified = 0;
+  bool _syncing = false;
 
   String? _currentUid() {
     try {
@@ -91,7 +98,30 @@ class AquariumPrefs extends ChangeNotifier {
     return File('${dir.path}/aquarium_$uid.json');
   }
 
-  /// Loads the signed-in account's settings (once per account).
+  static List<DecorItem> _readDecor(Object? d) {
+    final out = <DecorItem>[];
+    if (d is List) {
+      for (final e in d) {
+        if (e is Map && e['type'] is String && e['x'] is num && e['y'] is num) {
+          out.add(
+            DecorItem(
+              e['type'] as String,
+              (e['x'] as num).toDouble(),
+              (e['y'] as num).toDouble(),
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  List<Map<String, Object>> _decorJson() => [
+    for (final d in decor) {'type': d.type, 'x': d.x, 'y': d.y},
+  ];
+
+  /// Loads the signed-in account's settings from this phone (once per
+  /// account). [sync] then compares them with the copy in Supabase.
   Future<void> ensureLoaded() async {
     final uid = _currentUid();
     if (uid == null || uid == _uid) return;
@@ -99,6 +129,7 @@ class AquariumPrefs extends ChangeNotifier {
     look = 'Ocean';
     decor.clear();
     profilePhoto = null;
+    modified = 0;
     try {
       final f = await _file(uid);
       if (await f.exists()) {
@@ -108,23 +139,10 @@ class AquariumPrefs extends ChangeNotifier {
           if (l is String) look = l;
           final p = j['profilePhoto'];
           if (p is String && File(p).existsSync()) profilePhoto = p;
-          final d = j['decor'];
-          if (d is List) {
-            for (final e in d) {
-              if (e is Map &&
-                  e['type'] is String &&
-                  e['x'] is num &&
-                  e['y'] is num) {
-                decor.add(
-                  DecorItem(
-                    e['type'] as String,
-                    (e['x'] as num).toDouble(),
-                    (e['y'] as num).toDouble(),
-                  ),
-                );
-              }
-            }
-          }
+          decor.addAll(_readDecor(j['decor']));
+          final m = j['modified'];
+          // Settings saved before syncing existed count as "older than now".
+          modified = m is num ? m.toInt() : (decor.isNotEmpty ? 1 : 0);
         }
       }
     } catch (_) {
@@ -134,7 +152,56 @@ class AquariumPrefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _save() async {
+  /// Keeps the tank style and decorations the same on every phone signed in to
+  /// this account. The newer copy wins. If the Supabase table does not exist
+  /// yet, or there is no internet, nothing happens: the phone keeps its copy.
+  Future<void> sync() async {
+    final uid = _uid;
+    if (uid == null || _syncing) return;
+    _syncing = true;
+    try {
+      final row = await Supabase.instance.client
+          .from('aquarium_settings')
+          .select('look, decor, modified')
+          .eq('user_id', uid)
+          .maybeSingle();
+      if (_uid != uid) return;
+      final remote = row == null ? 0 : ((row['modified'] as num?)?.toInt() ?? 0);
+      if (row != null && remote > modified) {
+        final l = row['look'];
+        if (l is String) look = l;
+        decor
+          ..clear()
+          ..addAll(_readDecor(row['decor']));
+        modified = remote;
+        notifyListeners();
+        await _writeLocal();
+      } else if (modified > remote) {
+        await _push();
+      }
+    } catch (_) {
+      // Offline, or the table is not there: try again next time.
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Future<void> _push() async {
+    final uid = _uid;
+    if (uid == null) return;
+    try {
+      await Supabase.instance.client.from('aquarium_settings').upsert({
+        'user_id': uid,
+        'look': look,
+        'decor': _decorJson(),
+        'modified': modified,
+      });
+    } catch (_) {
+      // Not uploaded: sync() sends it the next time the aquarium opens.
+    }
+  }
+
+  Future<void> _writeLocal() async {
     final uid = _uid;
     if (uid == null) return;
     try {
@@ -143,14 +210,19 @@ class AquariumPrefs extends ChangeNotifier {
         jsonEncode({
           'look': look,
           'profilePhoto': profilePhoto,
-          'decor': [
-            for (final d in decor) {'type': d.type, 'x': d.x, 'y': d.y},
-          ],
+          'modified': modified,
+          'decor': _decorJson(),
         }),
       );
     } catch (_) {
       // Settings are a nice extra: failing to save them is not worth an error.
     }
+  }
+
+  Future<void> _save() async {
+    modified = DateTime.now().millisecondsSinceEpoch;
+    await _writeLocal();
+    await _push();
   }
 
   void _changed() {
@@ -190,7 +262,8 @@ class AquariumPrefs extends ChangeNotifier {
 
   void setProfilePhoto(String path) {
     profilePhoto = path;
-    _changed();
+    notifyListeners();
+    _writeLocal(); // the picture stays on this phone, so no upload
   }
 }
 
@@ -200,25 +273,38 @@ final AquariumPrefs aquariumPrefs = AquariumPrefs();
 // Drawing: decorations, the lamp and its glow
 // ---------------------------------------------------------------------------
 
+/// Draws one decoration. Give it the tank's [clock] (seconds) and it moves:
+/// plants sway, the starfish wiggles, the shell rocks and the chest lets out
+/// bubbles. Without a clock it stands still (used in the menu).
 class DecorArt extends StatelessWidget {
-  const DecorArt(this.type, {super.key, this.size = 56});
+  const DecorArt(this.type, {super.key, this.size = 56, this.clock, this.phase = 0});
 
   final String type;
   final double size;
+  final ValueNotifier<double>? clock;
+
+  /// Shifts the movement so two plants do not sway in step.
+  final double phase;
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(size: Size(size, size), painter: _DecorPainter(type));
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _DecorPainter(type, clock, phase),
+    );
   }
 }
 
 class _DecorPainter extends CustomPainter {
-  _DecorPainter(this.type);
+  _DecorPainter(this.type, this.clock, this.phase) : super(repaint: clock);
 
   final String type;
+  final ValueNotifier<double>? clock;
+  final double phase;
 
   @override
   void paint(Canvas canvas, Size s) {
+    final t = clock?.value ?? 0;
     // Everything is drawn on a 56 x 56 grid, then scaled to fit.
     canvas.scale(s.width / 56, s.height / 56);
     final fill = Paint();
@@ -231,22 +317,26 @@ class _DecorPainter extends CustomPainter {
         line
           ..color = const Color(0xFF3E9B5A)
           ..strokeWidth = 4;
+        // Each blade stays fixed at the bottom and swings at the top.
+        final a = math.sin(t * 1.8 + phase) * 6;
+        final b = math.sin(t * 1.5 + phase + 1.3) * 6;
+        final c = math.sin(t * 2.1 + phase + 2.6) * 6;
         canvas.drawPath(
           Path()
             ..moveTo(28, 54)
-            ..quadraticBezierTo(18, 32, 14, 8),
+            ..quadraticBezierTo(18 + a * 0.5, 32, 14 + a, 8),
           line,
         );
         canvas.drawPath(
           Path()
             ..moveTo(28, 54)
-            ..quadraticBezierTo(32, 28, 28, 4),
+            ..quadraticBezierTo(32 + b * 0.5, 28, 28 + b, 4),
           line,
         );
         canvas.drawPath(
           Path()
             ..moveTo(28, 54)
-            ..quadraticBezierTo(40, 32, 44, 10),
+            ..quadraticBezierTo(40 + c * 0.5, 32, 44 + c, 10),
           line,
         );
       case 'Rock':
@@ -281,7 +371,24 @@ class _DecorPainter extends CustomPainter {
         fill.color = const Color(0xFFE0B040);
         canvas.drawRect(const Rect.fromLTRB(26, 30, 30, 54), fill);
         canvas.drawRect(const Rect.fromLTRB(24, 28, 32, 38), fill);
+        // Two bubbles rising out of the chest.
+        final bubble = Paint()
+          ..color = const Color(0xB3FFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2;
+        for (var i = 0; i < 2; i++) {
+          final rise = (t * 14 + i * 14 + phase * 5) % 28;
+          canvas.drawCircle(
+            Offset(28 + math.sin(t * 2 + i + phase) * 4, 16 - rise),
+            2.5 - rise / 20,
+            bubble,
+          );
+        }
       case 'Shell':
+        // Rocks gently around its bottom point.
+        canvas.translate(28, 52);
+        canvas.rotate(math.sin(t * 1.1 + phase) * 0.07);
+        canvas.translate(-28, -52);
         fill.color = const Color(0xFFF3A6B8);
         canvas.drawPath(
           Path()
@@ -304,6 +411,12 @@ class _DecorPainter extends CustomPainter {
           canvas.drawLine(const Offset(28, 52), p, line);
         }
       case 'Starfish':
+        // Wiggles and pulses a little.
+        canvas.translate(28, 30);
+        canvas.rotate(math.sin(t * 0.9 + phase) * 0.18);
+        final pulse = 1 + math.sin(t * 1.6 + phase) * 0.05;
+        canvas.scale(pulse, pulse);
+        canvas.translate(-28, -30);
         fill.color = const Color(0xFFF08A3C);
         final star = Path();
         for (var i = 0; i < 10; i++) {
@@ -322,7 +435,8 @@ class _DecorPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DecorPainter old) => old.type != type;
+  bool shouldRepaint(_DecorPainter old) =>
+      old.type != type || old.phase != phase;
 }
 
 /// A soft yellow light spreading down from the lamp at the top of the tank.

@@ -31,14 +31,44 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _returningFromSettings = false;
   LatLng? _currentLocation;
   String _searchQuery = '';
+  bool _didCenterOnSavedCatch = false;
 
   String _selectedCategory = 'All';
+
+  bool _hasValidCoordinates(CatchItem catchItem) {
+    final latitude = catchItem.latitude;
+    final longitude = catchItem.longitude;
+
+    return latitude != null &&
+        longitude != null &&
+        latitude.isFinite &&
+        longitude.isFinite &&
+        latitude >= -90 &&
+        latitude <= 90 &&
+        longitude >= -180 &&
+        longitude <= 180;
+  }
+
+  CatchItem? _mostRecentCatchWithLocation(Iterable<CatchItem> catches) {
+    CatchItem? mostRecent;
+
+    for (final catchItem in catches) {
+      if (!_hasValidCoordinates(catchItem)) continue;
+
+      if (mostRecent == null ||
+          catchItem.caughtAt.isAfter(mostRecent.caughtAt)) {
+        mostRecent = catchItem;
+      }
+    }
+
+    return mostRecent;
+  }
 
   List<String> get _categories => [
     'All',
     ...{
       for (final c in store.catches)
-        if (c.latitude != null && c.longitude != null) c.species,
+        if (_hasValidCoordinates(c)) c.species,
     },
   ];
 
@@ -46,7 +76,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    store.addListener(_handleStoreChanged);
     _initializeLocation();
+  }
+
+  void _handleStoreChanged() {
+    // Catch data may load after the map has already opened (for example, from
+    // the offline cache). Recheck the fallback center when the store changes.
+    _centerOnSavedCatchIfNeeded();
   }
 
   @override
@@ -320,9 +357,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     mapControl.move(location, 15);
   }
 
+  void _centerOnSavedCatchIfNeeded() {
+    if (!_mapReady ||
+        _currentLocation != null ||
+        _didCenterOnSavedCatch) {
+      return;
+    }
+
+    final latestCatch = _mostRecentCatchWithLocation(store.catches);
+    if (latestCatch == null) return;
+
+    final fallbackLocation = LatLng(
+      latestCatch.latitude!,
+      latestCatch.longitude!,
+    );
+    _didCenterOnSavedCatch = true;
+
+    // Move after the current frame. This method can be called from a store
+    // notification while Flutter is rebuilding the map's catch markers.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_mapReady || _currentLocation != null) return;
+      mapControl.move(fallbackLocation, 12);
+    });
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    store.removeListener(_handleStoreChanged);
     _locationSubscription?.cancel();
     super.dispose();
   }
@@ -344,8 +406,28 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           return matchesCategory && matchesSearch;
         }).toList();
 
+        // Use the newest saved catch with valid coordinates when current
+        // location is unavailable. This is based on all saved catches rather
+        // than the active search/filter so the initial view remains useful.
+        final latestCatchWithLocation =
+            _mostRecentCatchWithLocation(store.catches);
+        final savedCatchCenter = latestCatchWithLocation == null
+            ? null
+            : LatLng(
+                latestCatchWithLocation.latitude!,
+                latestCatchWithLocation.longitude!,
+              );
+        final double initialZoom;
+        if (_currentLocation != null) {
+          initialZoom = 15.0;
+        } else if (savedCatchCenter != null) {
+          initialZoom = 12.0;
+        } else {
+          initialZoom = 4.0;
+        }
+
         final catchesWithLocation = visibleCatches.where(
-              (c) => c.latitude != null && c.longitude != null,
+          _hasValidCoordinates,
         );
 
         return Scaffold(
@@ -377,13 +459,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 child: FlutterMap(
                 mapController: mapControl,
                 options: MapOptions(
-                  initialCenter: _currentLocation ?? const LatLng(0, 0),
-                  initialZoom: 4,
+                  initialCenter: _currentLocation ??
+                      savedCatchCenter ??
+                      const LatLng(0, 0),
+                  initialZoom: initialZoom,
                   minZoom: 0,
                   maxZoom: 100,
                   onMapReady: () {
                     _mapReady = true;
                     _centerOnCurrentLocation();
+                    _centerOnSavedCatchIfNeeded();
                   },
                 ),
                 children: [

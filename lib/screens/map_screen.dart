@@ -21,6 +21,8 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final MapController mapControl = MapController();
   final Location _location = Location();
+  final DraggableScrollableController _catchesSheetController =
+      DraggableScrollableController();
   StreamSubscription<LocationData>? _locationSubscription;
 
   bool isLoading = true;
@@ -32,6 +34,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   LatLng? _currentLocation;
   String _searchQuery = '';
   bool _didCenterOnSavedCatch = false;
+  String? _selectedCatchId;
 
   String _selectedCategory = 'All';
 
@@ -381,11 +384,54 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _selectCatchOnMap(CatchItem catchItem) async {
+    if (!_hasValidCoordinates(catchItem)) {
+      _showLocationMessage(
+        'This catch does not have saved coordinates, so it cannot be shown on the map.',
+      );
+      return;
+    }
+
+    if (!_mapReady) {
+      _showLocationMessage('The map is still loading. Please try again.');
+      return;
+    }
+
+    setState(() => _selectedCatchId = catchItem.id);
+
+    // Collapse the catch panel so the selected marker is visible after the
+    // map moves. The controller may not be attached during initial layout.
+    if (_catchesSheetController.isAttached &&
+        _catchesSheetController.size > 0.12) {
+      await _catchesSheetController.animateTo(
+        0.12,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+
+    if (!mounted || !_mapReady) return;
+
+    mapControl.move(
+      LatLng(catchItem.latitude!, catchItem.longitude!),
+      15,
+    );
+  }
+
+  void _openCatchDetails(CatchItem catchItem) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CatchDetailsScreen(catchId: catchItem.id),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     store.removeListener(_handleStoreChanged);
     _locationSubscription?.cancel();
+    _catchesSheetController.dispose();
     super.dispose();
   }
 
@@ -484,16 +530,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         width: 110,
                         height: 55,
                         child: GestureDetector(
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => CatchDetailsScreen(catchId: c.id),
-                              ),
-                            );
-                          },
+                          onTap: () => _openCatchDetails(c),
                           child: Column(
                             children: [
-                              const Icon(Icons.location_pin, color: Colors.red, size: 32),
+                              Icon(
+                                Icons.location_pin,
+                                color: c.id == _selectedCatchId
+                                    ? Colors.blue
+                                    : Colors.red,
+                                size: c.id == _selectedCatchId ? 38 : 32,
+                              ),
                               Text(
                                 c.species,
                                 overflow: TextOverflow.ellipsis,
@@ -547,6 +593,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
               // Bottom panel: drag upward to expand.
               DraggableScrollableSheet(
+                controller: _catchesSheetController,
                 initialChildSize: 0.12,
                 minChildSize: 0.12,
                 maxChildSize: 0.75,
@@ -630,19 +677,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           )
                         else
                           ...visibleCatches.map((c) {
+                            final hasLocation = _hasValidCoordinates(c);
+
                             return ListTile(
-                              leading: const Icon(Icons.location_on),
+                              leading: Icon(
+                                hasLocation ? Icons.location_on : Icons.location_off,
+                                color: hasLocation ? Colors.blue : Colors.grey,
+                              ),
                               title: Text(c.species),
                               subtitle: Text(
-                                c.place.isEmpty ? 'Place not provided' : c.place,
+                                c.place.isEmpty
+                                    ? (hasLocation
+                                        ? 'Place not provided'
+                                        : 'No map location saved')
+                                    : c.place,
                               ),
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => CatchDetailsScreen(catchId: c.id),
-                                  ),
-                                );
-                              },
+                              onTap: () => unawaited(_selectCatchOnMap(c)),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.info_outline),
+                                tooltip: 'View catch details',
+                                onPressed: () => _openCatchDetails(c),
+                              ),
                             );
                           }),
                       ],

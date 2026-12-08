@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/auth_screens.dart';
+import 'ui/night.dart';
 import 'ui/theme.dart';
 
 class FishDexApp extends StatelessWidget {
@@ -14,6 +15,8 @@ class FishDexApp extends StatelessWidget {
       title: 'FishDex',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      // Night mode covers every screen, dialog and sheet.
+      builder: (context, child) => NightFilter(child: child!),
       home: home,
     );
   }

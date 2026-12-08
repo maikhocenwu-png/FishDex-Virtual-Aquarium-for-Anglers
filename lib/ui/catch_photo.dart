@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/store.dart';
+import 'night.dart';
 import 'widgets.dart';
 
 /// Shows a catch's photo: the local file if we have it, otherwise the photo
@@ -64,12 +65,12 @@ class _CatchPhotoState extends State<CatchPhoto> {
         child: child,
       ),
     );
-    if (!widget.tapToZoom) return box;
+    if (!widget.tapToZoom) return NightExempt(child: box);
     return GestureDetector(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => PhotoViewerScreen(widget.item)),
       ),
-      child: box,
+      child: NightExempt(child: box),
     );
   }
 

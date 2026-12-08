@@ -8,6 +8,7 @@ import 'package:location/location.dart';
 
 import 'catch_details_screen.dart';
 import '../data/store.dart';
+import '../ui/night.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
@@ -158,7 +159,8 @@ class _MapScreenState extends State<MapScreen> {
           ),
           body: Stack(
             children: [
-              FlutterMap(
+              NightExempt(
+                child: FlutterMap(
                 mapController: mapControl,
                 options: MapOptions(
                   initialCenter: _currentLocation ?? const LatLng(0, 0),
@@ -237,6 +239,7 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ),
                 ],
+                ),
               ),
 
               if (isLoading)

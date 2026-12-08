@@ -69,7 +69,7 @@ class ShareCardData {
   bool get isEmpty => fish.isEmpty;
 
   /// How many photos a card may show.
-  static const int maxPhotos = 3;
+  static const int maxPhotos = 8;
 
   /// Turns [photoSources] into photos the card can draw. Nothing is returned
   /// when photos are private, so the privacy rule stays in one place.
@@ -120,10 +120,9 @@ ShareCardData aquariumShare(
       if (place != null) ShareFact('Place', place),
       if (fish.isNotEmpty) ShareFact('Since', '${fish.last.caughtAt.year}'),
     ],
+    // Every fish drawn on the card gets its own photo (when it has one).
     photoSources: sharePhotos
-        ? [for (final c in fish) if (c.hasPhoto) c]
-              .take(ShareCardData.maxPhotos)
-              .toList()
+        ? [for (final c in shown) if (c.hasPhoto) c]
         : const [],
     caption: _aquariumCaption(fish, place: place),
   );
@@ -243,12 +242,6 @@ class ShareCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
                 _petArea(),
-                // The single-catch card already shows its photo as the big
-                // picture, so only the aquarium card gets a photo strip.
-                if (photos.isNotEmpty && !data.single) ...[
-                  const SizedBox(height: 12),
-                  _photoStrip(),
-                ],
                 const SizedBox(height: 14),
                 Container(height: 1, color: kTag),
                 const SizedBox(height: 6),
@@ -339,7 +332,7 @@ class ShareCard extends StatelessWidget {
                 width: 62,
                 child: Column(
                   children: [
-                    FishShape(species: c.species, width: 58),
+                    _fishPicture(c),
                     const SizedBox(height: 2),
                     Text(
                       c.species,
@@ -383,24 +376,24 @@ class ShareCard extends StatelessWidget {
     );
   }
 
-  Widget _photoStrip() {
-    final shown = photos.take(ShareCardData.maxPhotos).toList();
-    return Row(
-      children: [
-        for (var i = 0; i < shown.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SizedBox(
-                height: 74,
-                width: double.infinity,
-                child: _photoImage(shown[i]),
-              ),
-            ),
+  /// One fish on the aquarium card: its own photo when it has one that may be
+  /// shown, otherwise the drawn fish.
+  Widget _fishPicture(CatchItem c) {
+    for (final photo in photos) {
+      if (photo.catchId == c.id) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            height: 50,
+            width: 62,
+            child: _photoImage(photo),
           ),
-        ],
-      ],
+        );
+      }
+    }
+    return SizedBox(
+      height: 50,
+      child: Center(child: FishShape(species: c.species, width: 58)),
     );
   }
 

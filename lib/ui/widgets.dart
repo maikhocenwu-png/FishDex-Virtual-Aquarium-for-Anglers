@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'night.dart';
 import 'theme.dart';
 
 /// Gray bar at the top of every screen, with an optional back control.
@@ -578,9 +579,11 @@ class FishShape extends StatelessWidget {
     final style = color != null
         ? FishStyle(color!, color!)
         : FishStyle.of(species);
-    return CustomPaint(
-      size: Size(width, width * 0.5),
-      painter: _FishPainter(style),
+    return NightExempt(
+      child: CustomPaint(
+        size: Size(width, width * 0.5),
+        painter: _FishPainter(style),
+      ),
     );
   }
 }

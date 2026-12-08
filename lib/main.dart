@@ -6,6 +6,7 @@ import 'core/env.dart';
 import 'data/store.dart';
 import 'screens/auth_screens.dart';
 import 'screens/home_screen.dart';
+import 'ui/night.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,5 +29,6 @@ Future<void> main() async {
     start = const HomeScreen();
   }
 
+  await appLook.load();
   runApp(FishDexApp(home: start));
 }

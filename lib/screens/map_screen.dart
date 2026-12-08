@@ -96,11 +96,6 @@ class _MapScreenState extends State<MapScreen> {
     final latitude = locationData.latitude;
     final longitude = locationData.longitude;
 
-    if (latitude == null || longitude == null) {
-      _finishLocationLoading();
-      return;
-    }
-
     if (!latitude.isFinite ||
         !longitude.isFinite ||
         latitude < -90 ||

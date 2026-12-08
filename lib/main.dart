@@ -1,3 +1,4 @@
+import 'package:flutter_map/flutter_map.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -10,6 +11,14 @@ import 'ui/night.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Configure flutter_map's built-in persistent tile cache before any map
+  // layers are created. The cache honours the tile server's HTTP freshness
+  // headers and evicts older tiles when it reaches this size.
+  BuiltInMapCachingProvider.getOrCreateInstance(
+    maxCacheSize: 200_000_000, // 200 MB
+  );
+
   await Supabase.initialize(
     url: Env.supabaseUrl,
     publishableKey: Env.supabaseAnonKey,

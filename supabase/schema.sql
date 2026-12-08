@@ -128,3 +128,23 @@ create policy "own photos: replace" on storage.objects
   with check (bucket_id = 'catch-photos'
               and (storage.foldername(name))[1] = (auth.uid())::text);
 
+-- ------------------------------------------------ aquarium appearance -----
+-- Tank style and decorations, so every phone shows the same tank. One row per
+-- account. "modified" is a timestamp in milliseconds; the newer copy wins.
+create table if not exists public.aquarium_settings (
+  user_id  uuid primary key default auth.uid()
+           references auth.users (id) on delete cascade,
+  look     text   not null default 'Ocean',
+  decor    jsonb  not null default '[]'::jsonb,
+  modified bigint not null default 0
+);
+
+alter table public.aquarium_settings enable row level security;
+
+create policy "own tank: read" on public.aquarium_settings
+  for select to authenticated using (auth.uid() = user_id);
+create policy "own tank: add" on public.aquarium_settings
+  for insert to authenticated with check (auth.uid() = user_id);
+create policy "own tank: edit" on public.aquarium_settings
+  for update to authenticated
+  using (auth.uid() = user_id) with check (auth.uid() = user_id);

@@ -37,6 +37,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
   int _searchId = 0; // lets us ignore out-of-date search results
   bool _searching = false;
   bool _noResults = false;
+  bool _searchFailed = false; // the search itself could not run
   List<PlaceSuggestion> _suggestions = const [];
   String? _pickedLabel; // place text that came from a suggestion or GPS
   late final TextEditingController _place;
@@ -246,30 +247,33 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
         _longitude = null;
       }
       _noResults = false;
+      _searchFailed = false;
       _suggestions = const [];
       _searching = q.length >= 3 && !fromSuggestion;
     });
     if (_searching) {
-      _debounce = Timer(const Duration(milliseconds: 450), () => _search(q));
+      _debounce = Timer(const Duration(milliseconds: 500), () => _search(q));
     }
   }
 
   Future<void> _search(String q) async {
     final id = _searchId;
     var found = const <PlaceSuggestion>[];
+    var failed = false;
     try {
       found = await PlaceService.search(
         q,
         nearLat: _latitude,
         nearLng: _longitude,
-      );
+      ).timeout(const Duration(seconds: 14)); // never stay on "Searching...".
     } catch (_) {
-      // offline or busy: show "no matching places"
+      failed = true; // offline, or both search services refused us
     }
     if (!mounted || id != _searchId) return;
     setState(() {
       _suggestions = found;
-      _noResults = found.isEmpty;
+      _searchFailed = failed;
+      _noResults = !failed && found.isEmpty;
       _searching = false;
     });
   }
@@ -288,6 +292,7 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
       _suggestions = const [];
       _searching = false;
       _noResults = false;
+      _searchFailed = false;
     });
     FocusScope.of(context).unfocus();
   }
@@ -319,6 +324,15 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
                     style: TextStyle(fontSize: 13, color: kMuted),
                   ),
                 ],
+              ),
+            ),
+          if (_searchFailed)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'Place search is not available right now (it needs an '
+                'internet connection). You can still type the place.',
+                style: TextStyle(fontSize: 13, color: kMuted),
               ),
             ),
           if (_noResults)
@@ -468,7 +482,10 @@ class _AddCatchScreenState extends State<AddCatchScreen> {
                     hint: 'Where did you catch it?',
                     onChanged: _onPlaceChanged,
                   ),
-                  if (_searching || _noResults || _suggestions.isNotEmpty)
+                  if (_searching ||
+                      _noResults ||
+                      _searchFailed ||
+                      _suggestions.isNotEmpty)
                     _placeSuggestions(),
                   // Only offered while there is no location yet.
                   if (_latitude == null || _gettingLocation)

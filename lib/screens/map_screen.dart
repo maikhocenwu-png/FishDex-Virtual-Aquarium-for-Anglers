@@ -44,26 +44,86 @@ class _MapScreenState extends State<MapScreen> {
     _initializeLocation();
   }
 
-  Future<void> _initializeLocation() async {
-    final permitted = await _checktheRequestPermissions();
+  static const Duration _initialLocationTimeout = Duration(seconds: 10);
 
-    if (!permitted || !mounted) {
-      setState(() => isLoading = false);
+  Future<void> _initializeLocation() async {
+    try {
+      // Do not put a timeout around the permission prompt itself: the user
+      // may need more than a few seconds to respond to the system dialog.
+      final permitted = await _checktheRequestPermissions();
+
+      if (!mounted) return;
+
+      if (!permitted) {
+        _finishLocationLoading();
+        return;
+      }
+
+      // Listen for subsequent position updates, but do not rely on the stream
+      // to provide the first position. Some devices take time to emit its
+      // first event (or may not emit one at all).
+      _locationSubscription = _location.onLocationChanged.listen(
+        _handleLocationUpdate,
+        onError: (Object error) {
+          // A stream error should not leave the map's loading indicator up.
+          // The stream can still deliver a later valid position.
+          _finishLocationLoading();
+        },
+        onDone: _finishLocationLoading,
+      );
+
+      try {
+        final initialLocation = await _location.getLocation().timeout(
+          _initialLocationTimeout,
+        );
+        _handleLocationUpdate(initialLocation);
+      } on TimeoutException {
+        // Keep listening for a later stream update, but let the user use the
+        // map while the device continues trying to establish its position.
+        _finishLocationLoading();
+      } catch (_) {
+        // A one-time location failure should not prevent later stream updates.
+        _finishLocationLoading();
+      }
+    } catch (_) {
+      // Location is optional for viewing saved catches. Keep the map usable
+      // even when the platform location service throws an exception.
+      _finishLocationLoading();
+    }
+  }
+
+  void _handleLocationUpdate(LocationData locationData) {
+    final latitude = locationData.latitude;
+    final longitude = locationData.longitude;
+
+    if (latitude == null || longitude == null) {
+      _finishLocationLoading();
       return;
     }
 
-    _locationSubscription =
-        _location.onLocationChanged.listen((locationData) {
-          final latitude = locationData.latitude;
-          final longitude = locationData.longitude;
+    if (!latitude.isFinite ||
+        !longitude.isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180) {
+      _finishLocationLoading();
+      return;
+    }
 
-          setState(() {
-            _currentLocation = LatLng(latitude, longitude);
-            isLoading = false;
-          });
+    if (!mounted) return;
 
-          _centerOnCurrentLocation();
-        });
+    setState(() {
+      _currentLocation = LatLng(latitude, longitude);
+      isLoading = false;
+    });
+
+    _centerOnCurrentLocation();
+  }
+
+  void _finishLocationLoading() {
+    if (!mounted || !isLoading) return;
+    setState(() => isLoading = false);
   }
 
   Future<bool> _checktheRequestPermissions() async {
